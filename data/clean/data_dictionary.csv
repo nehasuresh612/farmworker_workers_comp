@@ -1,0 +1,27 @@
+column,type,n_missing,label,role
+FWID,numeric,0,Worker ID,ID
+FY,factor,0,Survey fiscal year,W6
+PWTYCRD,numeric,0,Survey weight (multi-year),design
+A,numeric,0,Unauthorized (1) vs authorized (0),exposure
+currstat,numeric,0,"Legal status, raw (1 cit, 2 GC, 3 other auth, 4 unauth)",source of A
+Y,numeric,0,Perceives workers' comp coverage (DK = 0),outcome
+Y_cert,numeric,393,"Perceived coverage, certain answers only (DK = NA)",sensitivity outcome
+D23_dk,integer,0,Answered don't know to D23,descriptive
+D23,numeric,0,"D23 raw (0 no, 1 yes, 95 DK)",source of Y
+AGE,numeric,1,Age (years),W2
+GENDER,numeric,0,"Gender (0 male, 1 female)",W1
+educ_yrs,numeric,11,Years of schooling (A09),W5
+Indigenous,numeric,0,Indigenous (0/1),W4
+origin3,factor,0,Country of birth (Mexico / Central America / Other),W3
+entry_year,numeric,3,Year first entered US (A08),W7
+region,factor,0,Region of interview (REGION6),W8
+ca,numeric,0,Works in California (0/1),CA sensitivity subset
+A05,factor,5,Marital status (A05),full-set sensitivity (post-exposure)
+B07,factor,4,English speaking ability (B07),full-set sensitivity (post-exposure)
+NUMYRSFW,numeric,1,Years since first US farmwork,full-set sensitivity (post-exposure)
+EMPLOYED,factor,0,"Employer type (1 grower, 2 FLC)",full-set sensitivity (post-exposure)
+D11,factor,43,Pay type (D11),full-set sensitivity (post-exposure)
+WAGET1,numeric,167,"Hourly wage, main task (US$)",full-set sensitivity (post-exposure)
+CROP,factor,13,Crop at interview,full-set sensitivity (post-exposure)
+ACCOMP,numeric,0,Lives with nuclear family (0/1),full-set sensitivity (post-exposure)
+MIGRANT,numeric,9,"Migrant, mobility not visa (0/1)",full-set sensitivity (post-exposure)
