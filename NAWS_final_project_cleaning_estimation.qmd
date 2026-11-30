@@ -16,11 +16,19 @@ execute:
 
 # Project scope and contribution notes
 
-**Research question.** Among US crop farmworkers represented in the National Agricultural Workers Survey (NAWS) sampling frame during fiscal years 2020–2022, what is the effect of unauthorized (versus authorized) work-authorization status on *known access* to workers' compensation?
+**Research question.** How does the legal status of work authorization legal status (authorized vs. unauthorized) affect access to self-reported workers’ compensation among US farmworkers from 2020 to 2022? 
+
+**NOTE**: We frame the outcome as **KNOWN** access, reflecting that workers' compensation benefits workers only when they know their entitlement and use it.
 
 **Outcome definition.** The working definition in this analysis is `Y = 1` when D23 indicates that the worker received workers' compensation, and `Y = 0` when D23 indicates no or don't know. This operational definition must be checked against the NAWS codebook and D23 skip pattern before final submission. In particular, confirm whether D23 is only defined for workers with a work-related injury and whether code 95 means “don't know” rather than “not applicable.” If 95 includes structurally not-applicable responses, it must not automatically be recoded as zero.
 
-**Contribution statement.** Dongchi is credited for the initial NAWS data preparation/cleaning work described by the group. This document makes the merge and analysis transformations explicit and reproducible so that the group can verify, rerun, and extend them. The two CSV extracts supplied for this document are the source extracts; a separate Dongchi cleaning script was not included with the files available to this analysis, so this document does not claim to reproduce unobserved transformations performed by Dongchi.
+**Contribution statement.**
+
+- Jeffrey and Dongchi is credited for the initial NAWS data preparation/cleaning work described by the group (as available in the `Data_Cleaning_Script.R`). This document makes the merge and analysis transformations explicit and reproducible so that the group can verify, rerun, and extend them. See the `data/` folder for both the raw and clean data renditions.
+
+- Neha contributed to part 6 section (Estimate). Vaibhavi contributed to the IPW calculations.
+
+- Everyone has verified the results for part 6.
 
 # 0. Research question and target population
 
@@ -130,7 +138,7 @@ The statistical model is the set of distributions for `O=(W,A,Y)` allowed by the
 
 ## 6.1 Setup and packages
 
-The code below follows Dongchi's supplied cleaning workflow: read both extracts as character data, verify unique worker identifiers and the duplicated `FY`/`PWTYCRD` fields, merge by `FWID`, keep FY 2020–2022, and recode `A` and `Y`. The exported cleaned file retains the original variables and adds `A` and `Y`. For portability, `data_dir` is set to the current working directory; change it to the folder containing the two CSV files on your computer.
+The code below follows Jeffrey's supplied cleaning workflow: read both extracts as character data, verify unique worker identifiers and the duplicated `FY`/`PWTYCRD` fields, merge by `FWID`, keep FY 2020–2022, and recode `A` and `Y`. The exported cleaned file retains the original variables and adds `A` and `Y`. For portability, `data_dir` is set to the current working directory; change it to the folder containing the two CSV files on your computer.
 
 ```{r}
 # Required packages
