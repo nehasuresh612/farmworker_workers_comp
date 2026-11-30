@@ -14,8 +14,6 @@ raw_A2E <- file.path(raw_dir, "NAWS_A2E1103.csv")
 raw_F2Y <- file.path(raw_dir, "NAWS_F2Y1103.csv")
 out_dir <- "data/clean"
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
-t0 <- Sys.time()
-source("Data_Cleaning_Script.R", echo = FALSE)
 
 ## Logging N after every step ##
 

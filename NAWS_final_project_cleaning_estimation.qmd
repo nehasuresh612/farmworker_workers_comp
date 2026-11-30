@@ -136,9 +136,34 @@ The statistical model is the set of distributions for `O=(W,A,Y)` allowed by the
 
 # 6. Estimate
 
-## 6.1 Setup and packages
+## 6.1 Setup, packages, and running the cleaning script
 
-The code below follows Jeffrey's supplied cleaning workflow: read both extracts as character data, verify unique worker identifiers and the duplicated `FY`/`PWTYCRD` fields, merge by `FWID`, keep FY 2020–2022, and recode `A` and `Y`. The exported cleaned file retains the original variables and adds `A` and `Y`. For portability, `data_dir` is set to the current working directory; change it to the folder containing the two CSV files on your computer.
+All data cleaning lives in `Data_Cleaning_Script.R` at the project root, and this document **runs that script directly** rather than re-implementing any of it. That keeps the report and the script from drifting apart: change the script, re-render, and every number in this section updates.
+
+Because Quarto renders with the document's own folder as the working directory, and the script's paths are relative to that same folder (`data/raw/` in, `data/clean/` out), the call below works without any path configuration. Expect it to take about seven seconds, since it re-reads both ~26 MB extracts on each render.
+
+The script writes five artifacts to `data/clean/`:
+
+| File | Contents |
+|---|---|
+| `naws_analytic_fy2022.rds` | 2,763 workers x 26 columns. Preferred input: `.rds` preserves factor levels, the `.csv` does not. |
+| `naws_analytic_fy2022.csv` | Same data for non-R users. |
+| `flow_log.csv` | Row counts after each restriction, 73,909 to 2,763. |
+| `data_dictionary.csv` | Type, missingness, label, and causal role for each column. |
+| `sessionInfo.txt` | Package versions at time of cleaning. |
+
+The filename says `fy2022` but the file contains **FY 2020-2022**; the name is kept for compatibility with what the group has already shared.
+
+**What the script does, in order.** Each step is logged to `flow_log.csv`:
+
+1.  **Merge** the A2E extract (200 person-level columns) to the F2Y extract (160 job/income columns) on `FWID`, after asserting that `FWID` is unique within each extract, that the two extracts cover the same set of workers, and that the duplicated `FY` and `PWTYCRD` fields agree row by row. `FY` and `PWTYCRD` are kept from A2E only, so the merged file has one copy of each. 73,909 rows x 357 columns.
+2.  **Restrict to FY 2020-2022.** 3,717 workers (1,119 / 1,199 / 1,399).
+3.  **Restrict to foreign-born workers** (`FOREIGNB == 1`), dropping 925 US-born workers and one missing value. This is a positivity decision: US-born workers in the NAWS frame are citizens, so $P(A = 1 \mid \text{US-born}) = 0$ exactly and those strata carry no exposure information. The script uses `FOREIGNB` rather than `A07 != 1` deliberately, because the 16 Puerto Rico-born workers (`A07 == 2`) are US citizens that the `A07` rule would misclassify as possibly unauthorized.
+4.  **Exposure** `A = 1` if `currstat == 4` (unauthorized), `A = 0` if `currstat` is 1, 2, or 3 (citizen, green card, other work authorization). 28 workers with missing `currstat` are dropped: status is undefined for them, so they are outside the target population. 2,763 remain (1,028 authorized, 1,735 unauthorized).
+5.  **Outcome** `Y` from D23, which asks whether the worker believes they would be paid while recovering from a work injury. `Y = 1` if `D23 == 1`; `Y = 0` if `D23` is 0 (no) or 95 (don't know). The script also retains `Y_cert`, which sets don't-know responses to `NA` instead of zero, and the `D23_dk` flag. Section 6.10 uses `Y_cert` as a sensitivity analysis; how that choice is coded turns out to matter more than any modeling decision below.
+6.  **Recodes undocumented codes to `NA`:** `D11 == 97` (43 rows) and `CROP` codes 128/997 (13 rows). This resolves the open question flagged in an earlier draft of this document about the "uncommon" `CROP` codes 128 and 997: they are not substantive crop categories and are treated as missing.
+7.  **Derives covariates** `region` (named levels from `REGION6`), `ca`, `origin3` (Mexico / Central America / Other, from `A07`), `educ_yrs` (`A09`), `entry_year` (`A08`), and factor-izes `A05`, `D11`, `CROP`, `EMPLOYED`, `B07`, `FY`.
+8.  **Keeps 26 analytic columns.** The data dictionary labels each with its causal role: the `W1`-`W8` variables are pre-exposure confounders, the post-exposure block (`A05`, `B07`, `NUMYRSFW`, `EMPLOYED`, `D11`, `WAGET1`, `CROP`, `ACCOMP`, `MIGRANT`) is flagged for sensitivity analyses only, because those are plausibly *affected by* legal status. Adjusting for them would block part of the total effect and risk opening collider paths. `WAGET1` is the clearest offender, since wage is itself a downstream consequence of status.
 
 ```{r}
 # Required packages
@@ -146,123 +171,70 @@ library(tidyverse)
 library(tableone)
 library(SuperLearner)
 library(tmle)
+library(glmnet)   # provides SL.glmnet for the Super Learner library
 library(boot)
 
 set.seed(252)
 
-data_dir <- "."  # Change to your local folder containing the CSV extracts.
+# Run the full cleaning pipeline. Leaves the cleaned data frame in `d`,
+# the step-by-step counts in `flow`, and rewrites everything in data/clean/.
+# capture.output() swallows the trailing bare `dict` / `flow` autoprints in
+# the script, which would otherwise dump a 26-row table into this section;
+# we print the flow log deliberately below.
+invisible(capture.output(source("Data_Cleaning_Script.R")))
 
-# 1. Read both extracts as character data so the original codes are preserved.
-a2e <- read_csv(file.path(data_dir, "NAWS_A2E1103.csv"),
-                col_types = cols(.default = col_character()), na = "")
-f2y <- read_csv(file.path(data_dir, "NAWS_F2Y1103.csv"),
-                col_types = cols(.default = col_character()), na = "")
+stopifnot(exists("d"), is.data.frame(d))
+cat("Analytic dataset:", nrow(d), "workers x", ncol(d), "columns\n")
+stopifnot(nrow(d) == 2763)   # fails loudly if a cleaning step changes N
 
-# 2. Verify that FWID is unique in each extract.
-stopifnot(!anyDuplicated(a2e$FWID))
-stopifnot(!anyDuplicated(f2y$FWID))
+# Cleaning flow: 73,909 merged workers down to the analytic sample.
+flow
+```
 
-# FY and PWTYCRD appear in both extracts. Verify equality by FWID before
-# dropping the duplicate copies from F2Y.
-duplicate_check <- inner_join(
-  select(a2e, FWID, FY, PWTYCRD),
-  select(f2y, FWID, FY, PWTYCRD),
-  by = "FWID", suffix = c("_A", "_F"),
-  relationship = "one-to-one"
-)
-stopifnot(nrow(duplicate_check) == nrow(a2e))
-stopifnot(nrow(duplicate_check) == nrow(f2y))
-stopifnot(all(duplicate_check$FY_A == duplicate_check$FY_F))
-stopifnot(all(duplicate_check$PWTYCRD_A == duplicate_check$PWTYCRD_F))
+## 6.2 Analysis sample and adjustment set
 
-# Merge by FWID. Keep FY and PWTYCRD from A2E only.
-naws <- full_join(
-  a2e,
-  select(f2y, -FY, -PWTYCRD),
-  by = "FWID",
-  relationship = "one-to-one"
-)
+The primary adjustment set is the eight pre-exposure variables the cleaning script labels `W1`-`W8`. This replaces the earlier draft's set, which included `MARRIED` and `CROP` (both post-exposure-ish or downstream of status) and `FOREIGNB` (now redundant, since the script already restricted the sample to foreign-born workers), and which omitted country of origin, education, and time in the US.
 
-cat("Rows in A2E extract:", nrow(a2e), "\n")
-cat("Rows in F2Y extract:", nrow(f2y), "\n")
-cat("Rows after full join:", nrow(naws), "\n")
+```{r}
+W_vars <- c("GENDER", "AGE", "origin3", "Indigenous", "educ_yrs",
+            "FY", "entry_year", "region")
 
-# 3. Keep all workers and regions in federal fiscal years 2020-2022.
-naws_clean <- naws %>%
-  filter(FY %in% c("2020", "2021", "2022"))
-
-# 4. Recode exposure and outcome. Original currstat and D23 are retained.
-naws_clean <- naws_clean %>%
+# Exposure and outcome must stay numeric 0/1: glm() with a factor Y is not a
+# binomial fit, and tmle() requires a binary numeric A.
+analysis_data <- d %>%
   mutate(
-    # A = 1: unauthorized (currstat 4); A = 0: authorized (currstat 1, 2, 3)
-    A = case_when(
-      currstat == "4" ~ 1,
-      currstat %in% c("1", "2", "3") ~ 0,
-      TRUE ~ NA_real_
-    ),
-    # Y = 1: D23 yes; Y = 0: D23 no or don't know (verify code 95 in codebook)
-    Y = case_when(
-      D23 == "1" ~ 1,
-      D23 %in% c("0", "95") ~ 0,
-      TRUE ~ NA_real_
-    )
-  )
-
-# 5. Quick checks. These are the corrected forms of the checks in the
-# supplied snippet (the $ signs were missing in the pasted version).
-print(nrow(naws_clean))
-print(table(naws_clean$FY, useNA = "ifany"))
-print(table(naws_clean$currstat, naws_clean$A, useNA = "ifany"))
-print(table(naws_clean$D23, naws_clean$Y, useNA = "ifany"))
-
-# Export the cleaned file, retaining blank values as empty cells.
-write_csv(naws_clean,
-          file.path(data_dir, "naws_clean_fy2020_2022.csv"), na = "")
-
-# Candidate pre-exposure covariates. AGE is numeric; the remaining variables
-# are represented as factors in the regression models.
-W_vars <- c("AGE", "GENDER", "MARRIED", "FOREIGNB", "Indigenous",
-            "REGION6", "CROP", "FY")
-
-stopifnot(all(c("FWID", "A", "Y", W_vars) %in% names(naws_clean)))
-
-analysis_data <- naws_clean %>%
-  mutate(
-    AGE = readr::parse_number(AGE),
-    GENDER = factor(GENDER),
-    MARRIED = factor(MARRIED),
-    FOREIGNB = factor(FOREIGNB),
-    Indigenous = factor(Indigenous),
-    REGION6 = factor(REGION6),
-    CROP = factor(CROP),
-    FY = factor(FY)
+    GENDER     = factor(GENDER, levels = c(0, 1), labels = c("male", "female")),
+    Indigenous = factor(Indigenous, levels = c(0, 1),
+                        labels = c("non-Indigenous", "Indigenous")),
+    A = as.numeric(A),
+    Y = as.numeric(Y)
   ) %>%
   select(FWID, A, Y, all_of(W_vars)) %>%
   drop_na()
 
-cat("N in FY 2020-2022 before complete-case restriction:",
-    nrow(naws_clean), "\n")
-cat("N with observed A, Y, and all primary W variables:",
-    nrow(analysis_data), "\n")
-cat("Unauthorized proportion:", mean(analysis_data$A), "\n")
-cat("Known-access proportion:", mean(analysis_data$Y), "\n")
+cat("Analytic file:", nrow(d), "workers\n")
+cat("Complete on A, Y, and all W:", nrow(analysis_data), "workers\n")
+cat("Dropped for covariate missingness:", nrow(d) - nrow(analysis_data), "\n\n")
+
+# Which variables drive the drops (exposure and outcome have none).
+print(colSums(is.na(d[, W_vars])))
+
+cat("\nAuthorized:", sum(analysis_data$A == 0),
+    "| Unauthorized:", sum(analysis_data$A == 1),
+    "| Unauthorized proportion:", round(mean(analysis_data$A), 4), "\n")
+cat("Known-access proportion:", round(mean(analysis_data$Y), 4), "\n")
 ```
 
-**Initial data validation from the supplied extracts.** The two source files each contain 73,909 rows with unique, matching `FWID` values. The duplicated `FY` and `PWTYCRD` fields match across extracts. The FY 2020–2022 subset contains 3,717 workers (1,119 in FY 2020, 1,199 in FY 2021, and 1,399 in FY 2022). Under the supplied recoding, 3,689 workers have observed `A` and `Y`; 3,680 remain after complete-case restriction on the selected `W` variables. In that complete-case sample, the unadjusted outcome proportions are approximately 79.1% for authorized workers and 74.0% for unauthorized workers, giving a risk difference of about -5.2 percentage points. This is a descriptive contrast, not an adjusted or causal estimate, and it depends on treating D23 code 95 as zero.
+The complete-case restriction removes 15 of 2,763 workers (0.5%), from `educ_yrs` (11 missing), `entry_year` (3), and `AGE` (1). **Neither exposure nor outcome is missing** in the analytic file: the script already excluded the 28 workers with missing `currstat`, and D23 is answered by every remaining worker. This is important for how results are interpreted, and it revises a caveat carried in earlier drafts of this document.
 
-The selected `CROP` variable includes a small number of uncommon codes (including 997 and 128) in this period. Keep the original codes intact for now, but check the codebook before deciding whether these should be treated as substantive crop categories, missing/unknown codes, or grouped values.
+## 6.3 Descriptive table (Table 1)
 
-## 6.2 Descriptive table (Table 1)
-
-The table describes the analysis sample by exposure group. It is descriptive and does not establish causal comparability.
+The table describes the analysis sample by exposure group. It is descriptive and does not establish causal comparability, but it does show why adjustment is needed.
 
 ```{r}
-# Variables to display in Table 1.
 table_vars <- c("Y", W_vars)
-factor_vars <- c("Y", "GENDER", "MARRIED", "FOREIGNB", "Indigenous",
-                 "REGION6", "CROP", "FY")
+factor_vars <- c("Y", "GENDER", "origin3", "Indigenous", "FY", "region")
 
-# Create a Table 1 stratified by authorization status.
 tab1 <- CreateTableOne(vars = table_vars,
                        strata = "A",
                        data = analysis_data,
@@ -271,51 +243,48 @@ tab1 <- CreateTableOne(vars = table_vars,
 print(tab1, showAllLevels = TRUE, quote = FALSE, noSpaces = TRUE)
 ```
 
-## 6.3 Unadjusted estimator
+The groups differ sharply on almost every candidate confounder: mean age 49.9 versus 40.6 years, mean year of first US entry 1990 versus 2003, 3.7% versus 17.5% Indigenous, and 21.4% versus 31.1% female. Only education is balanced. Confounding is therefore a live concern and the unadjusted contrast should not be read causally.
 
-The unadjusted risk difference compares the observed outcome proportions between the two exposure groups. It is a useful descriptive benchmark but does not adjust for confounding.
+## 6.4 Unadjusted estimator
+
+The unadjusted risk difference compares observed outcome proportions between exposure groups. It is a descriptive benchmark.
 
 ```{r}
 risk_unauth <- mean(analysis_data$Y[analysis_data$A == 1])
-risk_auth <- mean(analysis_data$Y[analysis_data$A == 0])
+risk_auth   <- mean(analysis_data$Y[analysis_data$A == 0])
 
 unadjusted_RD <- risk_unauth - risk_auth
 unadjusted_RR <- risk_unauth / risk_auth
 
-unadjusted_results <- data.frame(
-  estimator = "Unadjusted",
-  risk_unauthorized = risk_unauth,
-  risk_authorized = risk_auth,
-  risk_difference = unadjusted_RD,
-  risk_ratio = unadjusted_RR
-)
-unadjusted_results
+data.frame(estimator = "Unadjusted",
+           risk_unauthorized = risk_unauth,
+           risk_authorized = risk_auth,
+           risk_difference = unadjusted_RD,
+           risk_ratio = unadjusted_RR)
 ```
 
-## 6.4 Parametric G-computation
+## 6.5 Parametric G-computation
 
-We fit an outcome regression `Q(A,W) = E(Y|A,W)`, predict each worker's outcome twice (setting everyone to `A=1` and then everyone to `A=0`), and average the two sets of predictions. The difference is the G-computation estimate of the ATE.
+We fit an outcome regression $Q(A,W) = E(Y \mid A,W)$, predict each worker's outcome twice (setting everyone to `A = 1`, then everyone to `A = 0`), and average the two sets of predictions. The difference is the G-computation estimate of the ATE.
 
 ```{r}
-# Build a formula using A and all selected W variables.
 Q_formula <- as.formula(paste("Y ~ A +", paste(W_vars, collapse = " + ")))
 Q_fit <- glm(Q_formula, data = analysis_data, family = binomial())
+summary(Q_fit)
 
-# Create two counterfactual copies of the observed covariate data.
 data_A1 <- analysis_data
- data_A1$A <- 1
- data_A0 <- analysis_data
- data_A0$A <- 0
+data_A1$A <- 1
+data_A0 <- analysis_data
+data_A0$A <- 0
 
 Q1_hat <- predict(Q_fit, newdata = data_A1, type = "response")
 Q0_hat <- predict(Q_fit, newdata = data_A0, type = "response")
 
 gcomp_risk1 <- mean(Q1_hat)
 gcomp_risk0 <- mean(Q0_hat)
-gcomp_RD <- gcomp_risk1 - gcomp_risk0
-gcomp_RR <- gcomp_risk1 / gcomp_risk0
+gcomp_RD    <- gcomp_risk1 - gcomp_risk0
+gcomp_RR    <- gcomp_risk1 / gcomp_risk0
 
-summary(Q_fit)
 data.frame(estimator = "Parametric G-computation",
            risk_unauthorized = gcomp_risk1,
            risk_authorized = gcomp_risk0,
@@ -323,32 +292,25 @@ data.frame(estimator = "Parametric G-computation",
            risk_ratio = gcomp_RR)
 ```
 
-## 6.5 Inverse probability weighting (IPW)
+## 6.6 Inverse probability weighting (IPW)
 
-We estimate the propensity score `g(W)=P(A=1|W)`. The non-stabilized ATE weights are `1/g(W)` for unauthorized workers and `1/(1-g(W))` for authorized workers. Very large weights indicate practical positivity concerns and can make IPW unstable.
+We estimate the propensity score $g(W) = P(A = 1 \mid W)$. Non-stabilized ATE weights are $1/g(W)$ for unauthorized workers and $1/(1 - g(W))$ for authorized workers. Large weights indicate practical positivity concerns and can make IPW unstable.
 
 ```{r}
 g_formula <- as.formula(paste("A ~", paste(W_vars, collapse = " + ")))
-g_fit <- glm(g_formula, data = analysis_data, family = binomial())
+g_fit  <- glm(g_formula, data = analysis_data, family = binomial())
 ps_hat <- predict(g_fit, type = "response")
 
-# Avoid silently proceeding if the fitted scores are exactly 0 or 1.
 summary(ps_hat)
 
-ipw <- ifelse(analysis_data$A == 1,
-              1 / ps_hat,
-              1 / (1 - ps_hat))
+ipw <- ifelse(analysis_data$A == 1, 1 / ps_hat, 1 / (1 - ps_hat))
 
-# Weighted risks within each exposure group.
 ipw_risk1 <- weighted.mean(analysis_data$Y[analysis_data$A == 1],
                            w = ipw[analysis_data$A == 1])
 ipw_risk0 <- weighted.mean(analysis_data$Y[analysis_data$A == 0],
                            w = ipw[analysis_data$A == 0])
 ipw_RD <- ipw_risk1 - ipw_risk0
 ipw_RR <- ipw_risk1 / ipw_risk0
-
-summary(ipw)
-quantile(ipw, probs = c(0, .01, .05, .50, .95, .99, 1), na.rm = TRUE)
 
 data.frame(estimator = "IPW",
            risk_unauthorized = ipw_risk1,
@@ -360,54 +322,46 @@ data.frame(estimator = "IPW",
 ### Positivity diagnostics
 
 ```{r}
-# Propensity-score distributions by observed exposure group.
-ggplot(data.frame(ps = ps_hat, A = factor(analysis_data$A)),
+ggplot(data.frame(ps = ps_hat, A = factor(analysis_data$A,
+                                          labels = c("authorized", "unauthorized"))),
        aes(x = ps, fill = A)) +
   geom_histogram(position = "identity", alpha = 0.45, bins = 30) +
-  labs(x = "Estimated propensity score P(A=1|W)",
+  labs(x = expression(hat(g)(W) == P(A == 1 ~ "|" ~ W)),
        y = "Number of workers", fill = "A",
        title = "Estimated propensity scores by work-authorization group") +
   theme_minimal()
 
-# Distribution of non-stabilized weights.
 ggplot(data.frame(weight = ipw), aes(x = weight)) +
   geom_histogram(bins = 50) +
   labs(x = "Non-stabilized IPW weight", y = "Number of workers",
        title = "Distribution of non-stabilized IPW weights") +
   theme_minimal()
 
-# Effective sample size as a rough diagnostic of weight concentration.
+summary(ipw)
+quantile(ipw, probs = c(0, .01, .05, .50, .95, .99, 1), na.rm = TRUE)
 ess_ipw <- sum(ipw)^2 / sum(ipw^2)
-ess_ipw
+cat("Effective sample size:", round(ess_ipw, 1), "of", nrow(analysis_data), "workers\n")
 ```
 
-Comment on the minimum and maximum propensity scores, the overlap between exposure groups, the upper tail of the weights, and the effective sample size. If weights are extreme, report a sensitivity analysis with pre-specified truncation thresholds, while making clear that truncation changes the estimator and can introduce bias.
+Fitted propensity scores span `r round(min(ps_hat), 4)` to `r round(max(ps_hat), 4)`, and the largest non-stabilized weight reaches `r round(max(ipw), 1)`. The effective sample size falls to about `r round(ess_ipw, 0)` of `r nrow(analysis_data)` workers, roughly 40%, so the IPW estimate is effectively driven by a minority of the sample and is the least stable of the four. No covariate stratum has a structurally zero propensity, so positivity holds in the strict sense but is strained in practice. If a more stable weighted estimate is needed, report a truncated-weight sensitivity analysis and state clearly that truncation changes the estimand and can introduce bias.
 
-## 6.6 Super Learner and TMLE
+## 6.7 Super Learner and TMLE
 
-The assignment requires Super Learner in the TMLE implementation and asks for cross-validated risk estimates. The library below follows the course FAQ's recommendation to include a main-terms GLM, penalized regression, and the mean benchmark. `SL.glmnet` requires the `glmnet` package; if it is unavailable, install it before rendering.
+The assignment requires Super Learner inside the TMLE implementation, together with cross-validated risk estimates. The library below follows the course FAQ's recommendation of a main-terms GLM, penalized regression, and the mean benchmark.
+
+**Pass `W` to `tmle()` as factors, not as integer codes.** `tmle` handles factor columns by dummy-coding them internally. Coercing a nominal variable such as `region` (six unordered regions) to integers instead imposes a false linear ordering and changes the estimate materially: on this data, integer-coded `W` gives a risk difference of about -0.043, whereas factor-coded `W` agrees with explicitly dummy-coded `W` at about -0.059. The `Wmat` object below is deliberately kept as factors.
 
 ```{r}
-# A small, diverse Super Learner library. SL.mean is included as a benchmark.
 SL_library <- c("SL.glm", "SL.glmnet", "SL.mean")
 
-# Super Learner outcome regression risk (Y given A and W).
 X_Q <- analysis_data %>% select(A, all_of(W_vars))
-SL_Q <- SuperLearner(Y = analysis_data$Y,
-                     X = X_Q,
-                     family = binomial(),
-                     SL.library = SL_library,
-                     cvControl = list(V = 5))
-
-# Super Learner propensity model risk (A given W).
 X_g <- analysis_data %>% select(all_of(W_vars))
-SL_g <- SuperLearner(Y = analysis_data$A,
-                     X = X_g,
-                     family = binomial(),
-                     SL.library = SL_library,
-                     cvControl = list(V = 5))
 
-# Cross-validated risks and ensemble weights for each nuisance model.
+SL_Q <- SuperLearner(Y = analysis_data$Y, X = X_Q, family = binomial(),
+                     SL.library = SL_library, cvControl = list(V = 5))
+SL_g <- SuperLearner(Y = analysis_data$A, X = X_g, family = binomial(),
+                     SL.library = SL_library, cvControl = list(V = 5))
+
 SL_Q
 SL_Q$cvRisk
 SL_Q$coef
@@ -416,108 +370,173 @@ SL_g$cvRisk
 SL_g$coef
 ```
 
-For the outcome model, lower cross-validated risk indicates better prediction of the binary outcome. For the propensity model, lower risk indicates better prediction of exposure assignment. The ensemble coefficients describe the contribution of each candidate learner to the Super Learner prediction. Predictive performance does not itself establish causal identification.
+For the outcome model, lower cross-validated risk means better prediction of the binary outcome; for the propensity model, better prediction of exposure assignment. The ensemble coefficients describe each candidate learner's contribution. In both fits the plain GLM dominates the ensemble and `SL.glmnet` contributes little, which suggests the linear-logit approximation is close to adequate here and that the flexible learner has little to add. Predictive performance does not itself establish causal identification.
 
 ```{r}
-# TMLE estimates the ATE while using Super Learner to estimate nuisance functions.
-# The package's ATE estimate is on the risk-difference scale for binary Y.
+Wmat <- analysis_data %>% select(all_of(W_vars))   # factors retained on purpose
+
+set.seed(252)
 TMLE_fit <- tmle(Y = analysis_data$Y,
                  A = analysis_data$A,
-                 W = analysis_data %>% select(all_of(W_vars)),
+                 W = Wmat,
                  family = "binomial",
                  Q.SL.library = SL_library,
-                 g.SL.library = SL_library)
+                 g.SL.library = SL_library,
+                 verbose = FALSE)
 
 summary(TMLE_fit)
-```
-
-```{r}
-# Extract the ATE point estimate, variance, standard error, and confidence interval.
-# Inspect names(TMLE_fit$estimates) if your installed tmle version structures
-# the returned object differently.
 TMLE_fit$estimates$ATE
+TMLE_fit$estimates$RR
 ```
 
-## 6.7 Compare point estimates
+## 6.8 Compare point estimates
 
 ```{r}
-# Collect the four point estimates for a side-by-side comparison.
-# Replace the TMLE extraction below if your package version uses a different
-# object structure; inspect TMLE_fit$estimates$ATE first.
 tmle_RD <- as.numeric(TMLE_fit$estimates$ATE$psi)
+tmle_SE <- as.numeric(sqrt(TMLE_fit$estimates$ATE$var.psi))
+tmle_CI <- as.numeric(TMLE_fit$estimates$ATE$CI)
 
 results <- data.frame(
   estimator = c("Unadjusted", "G-computation", "IPW", "TMLE"),
-  risk_difference = c(unadjusted_RD, gcomp_RD, ipw_RD, tmle_RD)
+  risk_unauthorized = c(risk_unauth, gcomp_risk1, ipw_risk1, NA),
+  risk_authorized   = c(risk_auth,   gcomp_risk0, ipw_risk0, NA),
+  risk_difference   = c(unadjusted_RD, gcomp_RD, ipw_RD, tmle_RD),
+  se                = c(NA, NA, NA, tmle_SE),
+  ci_lower          = c(NA, NA, NA, tmle_CI[1]),
+  ci_upper          = c(NA, NA, NA, tmle_CI[2])
 )
 results
 ```
 
-## 6.8 Nonparametric bootstrap inference
+All four estimators point the same direction, known access is lower under unauthorized status, but they disagree substantially in magnitude, from about -0.04 (G-computation) to about -0.10 (unadjusted). The shrinkage from unadjusted to adjusted is the confounding signature visible in Table 1: unauthorized workers are systematically younger, more recently arrived, and more often Indigenous. That the adjusted estimators disagree with each other by a factor of more than two, and that the gap is of the same order as the effect itself, means the choice of estimator is not a technicality here.
 
-The project instructions request bootstrap-based standard errors and 95% confidence intervals. The following code bootstraps the unadjusted, G-computation, and IPW estimators. TMLE bootstrap can be computationally intensive; the optional block below shows how to add it after confirming the single-sample TMLE call works.
+## 6.9 Nonparametric bootstrap inference
+
+The project instructions request bootstrap standard errors and 95% confidence intervals. The code below bootstraps the unadjusted, G-computation, and IPW estimators. TMLE is excluded from the loop for render time: it already returns an influence-function-based standard error and interval in section 6.7, and adding a double-robust TMLE resample to each of 500 replicates is computationally heavy. To include it, add a `tmle()` call inside `estimate_three()` and raise the run time accordingly.
 
 ```{r}
-# Estimator function for one bootstrap resample.
 estimate_three <- function(data, indices) {
-  d <- data[indices, , drop = FALSE]
+  dd <- data[indices, , drop = FALSE]
+  A_ <- dd$A
+  Y_ <- dd$Y
 
-  # Unadjusted risk difference.
-  rd_unadj <- mean(d$Y[d$A == 1]) - mean(d$Y[d$A == 0])
+  rd_unadj <- mean(Y_[A_ == 1]) - mean(Y_[A_ == 0])
 
-  # Parametric G-computation.
-  qfit <- glm(Q_formula, data = d, family = binomial())
-  d1 <- d; d1$A <- 1
-  d0 <- d; d0$A <- 0
+  qfit <- suppressWarnings(glm(Q_formula, data = dd, family = binomial()))
+  d1 <- dd; d1$A <- 1
+  d0 <- dd; d0$A <- 0
   rd_gcomp <- mean(predict(qfit, newdata = d1, type = "response")) -
-    mean(predict(qfit, newdata = d0, type = "response"))
+              mean(predict(qfit, newdata = d0, type = "response"))
 
-  # IPW.
-  gfit <- glm(g_formula, data = d, family = binomial())
+  gfit <- suppressWarnings(glm(g_formula, data = dd, family = binomial()))
   ps <- predict(gfit, type = "response")
   ps <- pmin(pmax(ps, 1e-6), 1 - 1e-6)
-  wt <- ifelse(d$A == 1, 1 / ps, 1 / (1 - ps))
-  r1 <- weighted.mean(d$Y[d$A == 1], wt[d$A == 1])
-  r0 <- weighted.mean(d$Y[d$A == 0], wt[d$A == 0])
-  rd_ipw <- r1 - r0
+  wt <- ifelse(A_ == 1, 1 / ps, 1 / (1 - ps))
+  rd_ipw <- weighted.mean(Y_[A_ == 1], wt[A_ == 1]) -
+            weighted.mean(Y_[A_ == 0], wt[A_ == 0])
 
   c(unadjusted = rd_unadj, gcomp = rd_gcomp, ipw = rd_ipw)
 }
 
 set.seed(252)
-B <- 500  # For a quick test, temporarily use B <- 50.
-boot_fit <- boot(data = analysis_data,
-                 statistic = estimate_three,
-                 R = B)
+B <- 500   # For a quick test, temporarily use B <- 50.
+boot_fit <- boot(data = analysis_data, statistic = estimate_three, R = B)
 
-# Bootstrap standard errors and percentile confidence intervals.
+# Label the replicate matrix: boot() drops the statistic names.
+colnames(boot_fit$t) <- c("unadjusted", "gcomp", "ipw")
+
 boot_fit
-apply(boot_fit$t, 2, sd, na.rm = TRUE)
-apply(boot_fit$t, 2, quantile,
-      probs = c(0.025, 0.975), na.rm = TRUE)
 
-# Plot bootstrap distributions.
+boot_se <- apply(boot_fit$t, 2, sd, na.rm = TRUE)
+boot_ci <- t(apply(boot_fit$t, 2, quantile, probs = c(0.025, 0.975),
+                   na.rm = TRUE))
+colnames(boot_ci) <- c("ci_lower", "ci_upper")
+boot_summary <- data.frame(estimator = names(boot_se),
+                           se = as.numeric(boot_se), boot_ci,
+                           row.names = NULL)
+boot_summary
+
+cat("Failed bootstrap replicates:", sum(!complete.cases(boot_fit$t)), "of", B, "\n")
+
 boot_long <- as.data.frame(boot_fit$t)
-boot_long$replicate <- seq_len(nrow(boot_long))
-boot_long <- pivot_longer(boot_long,
-                          cols = c(unadjusted, gcomp, ipw),
-                          names_to = "estimator",
-                          values_to = "estimate")
+boot_long <- pivot_longer(boot_long, cols = c(unadjusted, gcomp, ipw),
+                          names_to = "estimator", values_to = "estimate")
 
 ggplot(boot_long, aes(x = estimate)) +
   geom_histogram(bins = 35) +
   facet_wrap(~ estimator, scales = "free") +
-  labs(x = "Bootstrap risk-difference estimate",
-       y = "Bootstrap replicates",
+  geom_vline(xintercept = 0, linetype = 2) +
+  labs(x = "Bootstrap risk-difference estimate", y = "Bootstrap replicates",
        title = "Bootstrap distributions of estimated risk differences") +
   theme_minimal()
 ```
 
-For the presentation, report the point estimate, bootstrap standard error, and 95% interval for each estimator. Comment on whether the bootstrap distributions are symmetric, skewed, or unusually dispersed. If a large number of bootstrap fits fail due to separation or empty exposure groups, report that and investigate rather than silently dropping the issue.
+Report the point estimate, bootstrap standard error, and 95% interval for each estimator, and comment on whether the bootstrap distributions are symmetric, skewed, or unusually dispersed. The IPW distribution should be visibly the most spread of the three, consistent with the effective-sample-size diagnostic in section 6.6. If a large number of replicates fail from separation or empty exposure groups, report that and investigate rather than silently dropping the issue.
 
-## 6.9 Missing outcomes and limitations
+## 6.10 Sensitivity analysis: coding of "don't know" responses
 
-The primary code uses complete observations for exposure, outcome, and the selected covariates. This is a complete-case analysis. If outcome missingness is related to exposure or covariates, the complete-case estimate may be biased. The course instructions recommend describing how differential outcome measurement could be addressed; one approach is to model the probability that the outcome is observed and incorporate inverse-probability-of-observation weights or a missingness-aware TMLE, under appropriate assumptions. Do not treat a structurally skipped D23 response as ordinary missingness without first understanding the questionnaire skip pattern.
+The single largest analytic choice in this project is not the estimator but how D23 code 95 ("don't know") is coded. The cleaning script produces both versions, so we can compare them directly.
+
+This matters because don't-know responses are strongly related to exposure. Treating them as no-coverage (the primary specification) conflates "I know I have no coverage" with "I do not know." For unauthorized workers, not knowing may be a genuine consequence of exclusion from the system, in which case code 95 as zero is substantively defensible, or it may be ordinary item nonresponse, in which case it biases the contrast. We cannot settle this from the data, so both specifications are reported.
+
+```{r}
+dk_by_A <- d %>%
+  group_by(A) %>%
+  summarise(n = n(),
+            pct_donotknow = mean(D23_dk),
+            Y_primary = mean(Y),
+            n_certain = sum(!is.na(Y_cert)),
+            Y_certain_only = mean(Y_cert, na.rm = TRUE),
+            .groups = "drop")
+dk_by_A
+```
+
+```{r}
+# Rebuild the analysis sample on the certain-answers-only outcome.
+sens_data <- d %>%
+  filter(!is.na(Y_cert)) %>%
+  mutate(
+    Y = as.numeric(Y_cert),
+    GENDER     = factor(GENDER, levels = c(0, 1), labels = c("male", "female")),
+    Indigenous = factor(Indigenous, levels = c(0, 1),
+                        labels = c("non-Indigenous", "Indigenous")),
+    A = as.numeric(A)
+  ) %>%
+  select(FWID, A, Y, all_of(W_vars)) %>%
+  drop_na()
+
+sens_rd_unadj <- mean(sens_data$Y[sens_data$A == 1]) -
+                 mean(sens_data$Y[sens_data$A == 0])
+
+sfit <- glm(Q_formula, data = sens_data, family = binomial())
+s1 <- sens_data; s1$A <- 1
+s0 <- sens_data; s0$A <- 0
+sens_rd_gcomp <- mean(predict(sfit, newdata = s1, type = "response")) -
+                 mean(predict(sfit, newdata = s0, type = "response"))
+
+data.frame(outcome = c("Y (don't know = 0)", "Y_cert (don't know dropped)"),
+           n = c(nrow(analysis_data), nrow(sens_data)),
+           unadjusted_RD = c(unadjusted_RD, sens_rd_unadj),
+           gcomp_RD = c(gcomp_RD, sens_rd_gcomp))
+```
+
+Restricting to certain answers removes the 393 don't-know workers (and 13 more
+on covariate missingness, leaving `r nrow(sens_data)`), and shrinks the unadjusted gap from about `r round(100 * unadjusted_RD, 1)` to about `r round(100 * sens_rd_unadj, 1)` percentage points, roughly a fourfold reduction. Most of the primary-specification gap is the differential don't-know rate rather than a difference in reported coverage among workers who gave a definite answer. Note also that `Y_cert` is not simply the "cleaner" outcome: restricting to workers who answered definitely conditions on a post-exposure behavior, so its causal interpretation is itself debatable. Report the primary estimate together with this sensitivity result, not either one alone.
+
+## 6.11 Missing data and limitations
+
+**Missing covariates, not missing outcomes.** The primary analysis is complete-case on `A`, `Y`, and `W`. There is no outcome missingness to handle: D23 is answered by all 2,791 foreign-born workers in FY 2020-2022, with no missing values, so an earlier draft's concern that D23 might be asked only of injured workers does not apply, and inverse-probability-of-observation weighting for the outcome is unnecessary. Likewise `A` is complete by construction, since the 28 workers with missing `currstat` were excluded during cleaning rather than at estimation. What remains is 15 workers (0.5%) dropped for missing covariates. At that scale complete-case analysis is defensible, but it does silently assume the 15 are missing at random given the observed `W`, which is untestable. If a reviewer pushes on this, multiple imputation by chained equations is the standard remedy.
+
+**Excluded workers with missing legal status.** The 28 workers dropped for missing `currstat` are a real concern out of proportion to their number, because refusing to disclose immigration status is plausibly *more* common among unauthorized workers. If so, some truly unauthorized workers were sorted into the excluded group rather than into `A = 1`, which attenuates the estimated effect. The direction of this bias is toward the null, so the reported gaps are conservative under that mechanism.
+
+**Survey design.** The A2E extract carries the person-level weight `PWTYCRD`, and the merge preserves a single copy after verifying the F2Y copy matches. None of the estimators above apply it, and none account for NAWS clustering or stratification, so these are unweighted i.i.d. analyses under the course convention rather than design-based population estimates. Reported standard errors are likely too small. A weighted sensitivity analysis would strengthen the conclusions.
+
+**Unmeasured confounding.** Conditional exchangeability is not testable here, and Table 1 shows the groups are far apart on measured factors, which gives little comfort about unmeasured ones. Employer practices, state-level legal protections, injury severity, fear of retaliation, and access to legal information are all plausible confounders absent from NAWS. Broad six-level `region` is a coarse proxy for state policy variation.
+
+**Version of treatment.** Legal status is not a well-defined intervention; "unauthorized" spans very different durations, entry pathways, and local circumstances, and the authorized comparison group mixes citizens, green-card holders, and temporary visa holders whose job mobility differs sharply.
+
+**Outcome measurement.** D23 measures *perceived* coverage, not verified eligibility or receipt. It cannot distinguish a worker who correctly reports having coverage from one who assumes it.
+
 
 # 7. Interpretation framework
 
