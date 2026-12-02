@@ -1,7 +1,7 @@
 ---
 title: "PBHLTH 252D Final Project: Worker Compensation Utilization & US Farmworkers"
 subtitle: "Work Authorization and Perceived Workers' Compensation Coverage, FY 2020–2022"
-author: "PBHLTH Group 2: Neha Suresh, Jeffrey Moridani, Dongchi Xue, and Vaibhavi N. Kulkarni"
+author: "Neha Suresh, Jeffrey Moridani, Dongchi Xue, & Vaibhavi N. Kulkarni"
 date: "`r Sys.Date()`"
 format:
   pdf:
@@ -16,7 +16,14 @@ execute:
 
 # Worker Compensation Utilization & US Farmworkers
 
-## Project Scope and Contribution Notes
+## Contribution statement
+
+- Jeffrey is credited for the initial NAWS data preparation/cleaning work (`Data_Cleaning_Script.R`). Dongchi is credited to the initial draft of data cleaning. This document makes the merge and analysis transformations explicit and reproducible so that the group can verify, rerun, and extend them. See the `data/` folder for both the raw and clean data renditions.
+- Neha contributed to the Step 6 section (Estimate). Vaibhavi contributed to the IPW calculations.
+- Dongchi contributed to code for the Step 7 section (Appropriately interpret results).
+- Everyone has verified the results for Step 6.
+
+## 0. Research question and target population
 
 **Research question.**
 
@@ -30,14 +37,7 @@ Counterfactual question: what proportion of these workers would believe workers'
 
 NAWS item D23 asks whether the worker believes they *would* be paid while recuperating from a work-related injury or illness. It is asked of every worker (not only injured workers), and is answered by all 2,763 workers in the analytic file. `Y = 1` if D23 = 1 (yes) and `Y = 0` if D23 = 0 (no) or 95 (don't know). "Don't know" is counted as *not* knowing one is covered. Section 6.13 shows that this coding choice drives much of the estimated gap, and Section 6.14 treats "don't know" as a missing outcome instead.
 
-**Contribution statement.**
-
-- Jeffrey is credited for the initial NAWS data preparation/cleaning work (`Data_Cleaning_Script.R`). Dongchi is credited to the initial draft of data cleaning. This document makes the merge and analysis transformations explicit and reproducible so that the group can verify, rerun, and extend them. See the `data/` folder for both the raw and clean data renditions.
-- Neha contributed to the Step 6 section (Estimate). Vaibhavi contributed to the IPW calculations.
-- Dongchi contributed to code for the Step 7 section (Appropriately interpret results).
-- Everyone has verified the results for Step 6.
-
-## 0. Research question and target population
+**Target Population.**
 
 The target population is foreign-born US crop workers represented in the NAWS sampling frame during FY 2020–2022 (H-2A visa workers are not sampled by NAWS). The exposure is current work-authorization status: unauthorized (`CURRSTAT = 4`, `A = 1`) versus authorized (`CURRSTAT = 1, 2, or 3`: citizen, green card, other work authorization; `A = 0`). The outcome is perceived/known access to workers' compensation (D23, as above).
 
@@ -65,7 +65,9 @@ $$
 
 **Exclusion restrictions.** None: every variable is allowed to depend on every variable that precedes it.
 
-**Independence assumptions (as drawn in the slides' DAG).** $U_W$ is independent of the other $U$'s; $U_Z \perp U_Y$. We do **not** assume $U_A \perp U_Y$ or $U_A \perp U_Z$: state law, employer practices, and migrant networks plausibly affect both legal status and job conditions/perceived coverage (the red bidirected arrows in the DAG).
+**Independence assumptions (as drawn in the slides' DAG - recommended to view that).** $U_W$ is independent of the other $U$'s; $U_Z \perp U_Y$. We do **not** assume $U_A \perp U_Y$ or $U_A \perp U_Z$: state law, employer practices, and migrant networks plausibly affect both legal status and job conditions/perceived coverage (the red bidirected arrows in the DAG).
+
+Note the DAG on the slides we presented has a better version of the DAG. Here is just a simplification with specific arrows and relationships.
 
 ```{mermaid}
 flowchart LR
@@ -97,15 +99,15 @@ and secondarily the causal risk ratio $P^*(Y_1 = 1)/P^*(Y_0 = 1)$. A negative AT
 
 ## 3. Observed data and statistical model
 
-For each sampled worker the observed data are $O_i = (W_i, A_i, Y_i)$, $i = 1, \dots, n$, assumed to be $n$ i.i.d. draws from a distribution $P_0$ compatible with the SCM. ($Z$ is partly measured but not used, because it is a mediator.) The SCM places no restrictions on the joint distribution of $(W, A, Y)$: there are no exclusion restrictions among these variables and the independence assumptions involve only unmeasured $U$'s. The statistical model $\mathcal{M}$ is therefore **non-parametric**.
+For each sampled worker the observed data are $O_i = (W_i, A_i, Y_i)$, $i = 1, \dots, n$, assumed to be $n$ i.i.d. draws from a distribution $P_0$ compatible with the SCM. ($Z$ is partly measured but not used, because it is a mediator we aren't adjusting for.) The SCM places no restrictions on the joint distribution of $(W, A, Y)$: there are no exclusion restrictions among these variables and the independence assumptions involve only unmeasured $U$'s. The statistical model $\mathcal{M}$ is therefore **non-parametric**.
 
 NAWS has survey weights (`PWTYCRD`) and a clustered, stratified design. Following the course convention, the analyses below are unweighted and treat observations as i.i.d.; this is a stated limitation.
 
-## 4. Identify
+## 4. Identifiability
 
-**The question (Lecture 6a).** Can the causal parameter $\Psi^*(P^*)$, a function of the counterfactual distribution, be written as a parameter $\Psi(P_0)$ of the observed-data distribution, for every $P^*$ compatible with $\mathcal{M}^*$? If yes, it is *identified*. If not, we state the extra assumptions that would identify it, and keep those **convenience assumptions** separate from the **knowledge-based assumptions** already encoded in $\mathcal{M}^*$ (Step 1).
+[Reminding ourself of the definition from the lecture slides:]{.underline} Can the causal parameter $\Psi^*(P^*)$, a function of the counterfactual distribution, be written as a parameter $\Psi(P_0)$ of the observed-data distribution, for every $P^*$ compatible with $\mathcal{M}^*$? If yes, it is *identified*. If not, we state the extra assumptions that would identify it, and keep those **convenience assumptions** separate from the **knowledge-based assumptions** already encoded in $\mathcal{M}^*$ (Step 1).
 
-**What identification needs (Lectures 6b-6d).** For a point-treatment effect, the G-computation formula identifies $E^*(Y_a)$ under two conditions:
+For a point-treatment effect, the G-computation formula identifies $E^*(Y_a)$ under two conditions:
 
 1.  The **randomization assumption** $Y_a \perp A \mid W$, which holds if $W$ satisfies the **back-door criterion**.
 2.  The **positivity assumption** $P_0(A = a \mid W = w) > 0$ for every $a$ and every $w$ with $P_0(W = w) > 0$.
@@ -120,7 +122,7 @@ The derivation has two steps: $P_0(Y = y \mid A = a, W = w) = P^*(Y_a = y \mid A
 - **Condition (2) fails.** Listing the back-door paths in the DAG:
 
 | Back-door path | Blocked by $W$? |
-|---|---|
+|------------------------------------|------------------------------------|
 | $A \leftarrow W \rightarrow Y$ | Yes (non-collider $W$ conditioned on) |
 | $A \leftarrow W \rightarrow Z \rightarrow Y$ | Yes (same) |
 | $A \leftarrow U_A \leftrightarrow U_Y \rightarrow Y$ | **No**: contains no measured variable |
@@ -130,7 +132,7 @@ Paths through $U_W$ reach $A$ and $Y$ only through $W$, because the SCM assumes 
 
 Substantively, the open paths are: (i) state workers' compensation law and employer practices that shape both the status mix of a workforce and whether workers expect to be paid; (ii) employer practices that determine both who is hired without papers and job conditions (pay type, employer type, crop) that shape beliefs about coverage.
 
-**Why we cannot "just adjust for $Z$".** Conditioning on the job-condition variables would block path (ii), but it would also block the part of the effect of status that runs *through* job conditions ($A \rightarrow Z \rightarrow Y$), which is part of the total effect we defined in Step 2. Conditioning on a descendant of $A$ can also open new spurious paths when it shares unmeasured causes with other variables. These are exactly Lecture 6c's two reasons for excluding descendants of $A$: avoid blocking the path of interest, and avoid creating new spurious association.
+**Why we cannot "just adjust for** $Z$". Conditioning on the job-condition variables would block path (ii), but it would also block the part of the effect of status that runs *through* job conditions ($A \rightarrow Z \rightarrow Y$), which is part of the total effect we defined in Step 2. Conditioning on a descendant of $A$ can also open new spurious paths when it shares unmeasured causes with other variables. These are exactly Lecture 6c's two reasons for excluding descendants of $A$: avoid blocking the path of interest, and avoid creating new spurious association.
 
 ### Additional (convenience) assumptions for identification
 
@@ -164,7 +166,7 @@ $$
 
 ## 5. Statistical estimation problem
 
-**Moving forward without identification (Lecture 6e).** Under $\mathcal{M}^*$ as drawn, $\Psi^*(P^*)$ is not identified. Rather than stopping, we (1) state the assumptions that *would* identify it (Step 4), and (2) define a statistical estimand that comes as close as possible to the causal question. We do **not** add the convenience assumptions to $\mathcal{M}^*$: our knowledge stays as drawn, and we return to the gap between what we know and what we assumed when interpreting the results (Step 7).
+[Reminding ourself of the definition from the lecture slides:]{.underline} Under $\mathcal{M}^*$ as drawn, $\Psi^*(P^*)$ is not identified. Rather than stopping, we (1) state the assumptions that *would* identify it (Step 4), and (2) define a statistical estimand that comes as close as possible to the causal question. We do **not** add the convenience assumptions to $\mathcal{M}^*$: our knowledge stays as drawn, and we return to the gap between what we know and what we assumed when interpreting the results (Step 7).
 
 **Observed data.** $O = (W, A, Y) \sim P_0$, with $n = 2{,}748$ i.i.d. copies (complete cases).
 
@@ -253,14 +255,14 @@ W_vars <- c("GENDER", "AGE", "origin3", "Indigenous", "educ_yrs",
 # A and Y stay numeric 0/1 (glm, SuperLearner and tmle all need that).
 # Nominal covariates stay factors so every learner dummy-codes them;
 # integer-coding region would impose a false ordering.
-analysis_data <- d %>%
+analysis_data <- d |>
   mutate(
     GENDER     = factor(GENDER, levels = c(0, 1), labels = c("male", "female")),
     Indigenous = factor(Indigenous, levels = c(0, 1),
                         labels = c("non-Indigenous", "Indigenous")),
     A = as.numeric(A),
     Y = as.numeric(Y)
-  ) %>%
+  ) |>
   select(FWID, A, Y, Y_cert, D23_dk, all_of(W_vars)) %>%
   drop_na(A, Y, all_of(W_vars))      # Y_cert is allowed to be NA (Section 6.14)
 
@@ -416,7 +418,7 @@ cv_tab <- function(cvsl, label) {
 }
 cv_risk_table <- bind_rows(cv_tab(CV_SL_Q, "Outcome Q(A,W)"),
                            cv_tab(CV_SL_g, "Propensity g(W)"))
-cv_risk_table %>% mutate(across(where(is.numeric), ~ round(.x, 4)))
+cv_risk_table |> mutate(across(where(is.numeric), ~ round(.x, 4)))
 
 plot(CV_SL_Q) + ggtitle("CV risk: outcome regression E(Y | A, W)")
 plot(CV_SL_g) + ggtitle("CV risk: propensity score P(A = 1 | W)")
@@ -477,8 +479,8 @@ ggplot(ps_df, aes(x = weight)) +
   theme_minimal()
 
 # Numeric summary of propensity scores and weights
-positivity_summary <- ps_df %>%
-  group_by(model) %>%
+positivity_summary <- ps_df |>
+  group_by(model) |>
   summarise(min_ps = min(ps), q01_ps = quantile(ps, .01), median_ps = median(ps),
             q99_ps = quantile(ps, .99), max_ps = max(ps),
             n_ps_lt_0.025 = sum(ps < 0.025), n_ps_gt_0.975 = sum(ps > 0.975),
@@ -489,12 +491,12 @@ positivity_summary <- ps_df %>%
             ESS_unauth = sum(weight[A == 1])^2 / sum(weight[A == 1]^2),
             ESS_auth   = sum(weight[A == 0])^2 / sum(weight[A == 0]^2),
             .groups = "drop")
-positivity_summary %>% mutate(across(where(is.numeric), ~ round(.x, 3))) %>%
-  pivot_longer(-model) %>% pivot_wider(names_from = model, values_from = value)
+positivity_summary |> mutate(across(where(is.numeric), ~ round(.x, 3))) %>%
+  pivot_longer(-model) |> pivot_wider(names_from = model, values_from = value)
 
 # Which authorized workers get the largest weights? (near-violations)
-ps_df %>% filter(model == "Super Learner") %>%
-  bind_cols(analysis_data[, W_vars]) %>%
+ps_df %>% filter(model == "Super Learner") |>
+  bind_cols(analysis_data[, W_vars]) |>
   arrange(desc(weight)) %>% select(status, ps, weight, origin3, entry_year, AGE, region) %>%
   head(8)
 
@@ -692,9 +694,9 @@ est_labels <- c(unadjusted = "Unadjusted", gcomp = "G-comp (logistic)",
                 ipw = "IPW (logistic g)", tmle = "TMLE (SL)",
                 gcomp_SL = "G-comp (SL)", ipw_SL = "IPW (SL g)")
 
-boot_reps %>%
-  pivot_longer(everything(), names_to = "estimator", values_to = "estimate") %>%
-  mutate(estimator = factor(est_labels[estimator], levels = est_labels)) %>%
+boot_reps |>
+  pivot_longer(everything(), names_to = "estimator", values_to = "estimate") |>
+  mutate(estimator = factor(est_labels[estimator], levels = est_labels)) |>
   ggplot(aes(x = estimate)) +
   geom_histogram(bins = 35, fill = "grey60", colour = "white") +
   geom_vline(data = tibble(estimator = factor(est_labels[names(point_est)], levels = est_labels),
@@ -714,8 +716,8 @@ boot_reps %>%
 The single largest analytic choice in this project is not the estimator but how D23 code 95 ("don't know") is coded. The cleaning script produces both versions, so we can compare them directly.
 
 ```{r}
-dk_by_A <- d %>%
-  group_by(A) %>%
+dk_by_A <- d |>
+  group_by(A) |>
   summarise(n = n(),
             pct_donotknow = mean(D23_dk),
             Y_primary = mean(Y),
@@ -726,7 +728,7 @@ dk_by_A
 ```
 
 ```{r}
-sens_data <- analysis_data %>% filter(!is.na(Y_cert)) %>% mutate(Y = Y_cert)
+sens_data <- analysis_data %>% filter(!is.na(Y_cert)) |> mutate(Y = Y_cert)
 
 sens_rd_unadj <- mean(sens_data$Y[sens_data$A == 1]) - mean(sens_data$Y[sens_data$A == 0])
 sfit <- glm(Q_formula, data = sens_data, family = binomial())
@@ -800,7 +802,7 @@ missing_results <- tibble(
                       tmle_mar$estimates$ATE$psi),
   ci_lower = c(tmle_CI[1], NA, NA, NA, tmle_mar$estimates$ATE$CI[1]),
   ci_upper = c(tmle_CI[2], NA, NA, NA, tmle_mar$estimates$ATE$CI[2]))
-missing_results %>% mutate(across(where(is.numeric), ~ round(.x, 4)))
+missing_results |> mutate(across(where(is.numeric), ~ round(.x, 4)))
 ```
 
 Under MAR, the estimated effect is close to the complete-case estimate and much smaller than the primary estimate. This is expected, because "don't know" is strongly related to status: unauthorized workers are about twice as likely to say "don't know". The two analyses answer *different questions*. The primary analysis asks whether status changes whether workers *know* they are covered; the MAR analysis asks what workers would say *if forced to give a definite answer*, assuming that the definite answers of similar workers stand in for theirs. We consider the primary question the more policy-relevant one, because a worker who does not know they are covered behaves like one who is not covered when deciding whether to stop working after an injury.
@@ -838,15 +840,15 @@ final_results <- boot_summary %>%
             inference = "Bootstrap") %>%
   add_row(estimator = "TMLE", risk_difference = tmle_RD, se = tmle_SE,
           ci_lower = tmle_CI[1], ci_upper = tmle_CI[2], inference = "Influence curve")
-final_results %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+final_results |> mutate(across(where(is.numeric), ~ round(.x, 3)))
 ```
 
 ### 7.2 Forest plot of risk differences with 95% confidence intervals
 
 ```{r}
 #| fig-height: 3.5
-forest_df <- final_results %>%
-  filter(inference == "Bootstrap") %>%
+forest_df <- final_results |>
+  filter(inference == "Bootstrap") |>
   mutate(estimator = factor(estimator, levels = rev(main_est)),
          is_tmle   = estimator == "TMLE",
          rd_label  = sub("-", "−", sprintf("%.3f", risk_difference)))
@@ -884,9 +886,9 @@ plot_df <- analysis_data %>%
                          as.numeric(D23_dk) == 1 ~ "Don't know",
                          TRUE ~ "No"),
     response = factor(response, levels = c("Yes", "No", "Don't know"))
-  ) %>%
-  count(group, response) %>%
-  group_by(group) %>%
+  ) |>
+  count(group, response) |>
+  group_by(group) |>
   mutate(pct = n / sum(n),
          group_lab = paste0(group, "\n(n = ", format(sum(n), big.mark = ","), ")")) %>%
   ungroup() %>%
