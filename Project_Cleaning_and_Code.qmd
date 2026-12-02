@@ -103,66 +103,88 @@ NAWS has survey weights (`PWTYCRD`) and a clustered, stratified design. Followin
 
 ## 4. Identify
 
+**The question (Lecture 6a).** Can the causal parameter $\Psi^*(P^*)$, a function of the counterfactual distribution, be written as a parameter $\Psi(P_0)$ of the observed-data distribution, for every $P^*$ compatible with $\mathcal{M}^*$? If yes, it is *identified*. If not, we state the extra assumptions that would identify it, and keep those **convenience assumptions** separate from the **knowledge-based assumptions** already encoded in $\mathcal{M}^*$ (Step 1).
+
+**What identification needs (Lectures 6b-6d).** For a point-treatment effect, the G-computation formula identifies $E^*(Y_a)$ under two conditions:
+
+1.  The **randomization assumption** $Y_a \perp A \mid W$, which holds if $W$ satisfies the **back-door criterion**.
+2.  The **positivity assumption** $P_0(A = a \mid W = w) > 0$ for every $a$ and every $w$ with $P_0(W = w) > 0$.
+
+The derivation has two steps: $P_0(Y = y \mid A = a, W = w) = P^*(Y_a = y \mid A = a, W = w)$ *by the definition of counterfactuals* (the observed and counterfactual worlds share the same $U$ and the same $f_Y$), and $= P^*(Y_a = y \mid W = w)$ *under the randomization assumption*. Averaging over $P_0(W = w)$ gives $E^*(Y_a)$. Positivity is needed so that $E_0(Y \mid A = a, W = w)$ is defined at all.
+
 ### Is the effect identified under $\mathcal{M}^*$?
 
-**No.** Identification of the ATE requires the randomization (no unmeasured confounding) assumption $Y_a \perp A \mid W$, which holds if $W$ satisfies the back-door criterion: (i) no node in $W$ is a descendant of $A$, and (ii) $W$ blocks every back-door path from $A$ to $Y$.
+**No.** $W = (W_1, \dots, W_8)$ satisfies the back-door criterion only if (1) no node in $W$ is a descendant of $A$, **and** (2) $W$ blocks every back-door path (every path with an arrow into $A$) from $A$ to $Y$. A path is blocked if it contains a non-collider that we condition on, or a collider that we do *not* condition on (nor its descendants).
 
-Condition (i) holds by construction: all eight $W$ variables are pre-status, and the mediators $Z$ are excluded from the adjustment set. Condition (ii) fails under the causal model as drawn, because two back-door paths run through unmeasured factors that adjusting for $W$ cannot block:
+- **Condition (1) holds.** All eight $W$ are fixed at birth or arrival, or are design variables (survey year, region), so none is caused by current status.
+- **Condition (2) fails.** Listing the back-door paths in the DAG:
 
-1.  $A \leftarrow U_A \leftrightarrow U_Y \rightarrow Y$ (for example, state law or employer practices affect both who is unauthorized in a given workforce and whether workers believe they are covered).
-2.  $A \leftarrow U_A \leftrightarrow U_Z \rightarrow Z \rightarrow Y$ (for example, employer practices affect both who is hired with or without papers and job conditions that shape beliefs about coverage).
+| Back-door path | Blocked by $W$? |
+|---|---|
+| $A \leftarrow W \rightarrow Y$ | Yes (non-collider $W$ conditioned on) |
+| $A \leftarrow W \rightarrow Z \rightarrow Y$ | Yes (same) |
+| $A \leftarrow U_A \leftrightarrow U_Y \rightarrow Y$ | **No**: contains no measured variable |
+| $A \leftarrow U_A \leftrightarrow U_Z \rightarrow Z \rightarrow Y$ | **No** by $W$. Conditioning on $Z$ would block it, but $Z$ is a descendant of $A$ (violates condition 1) |
 
-Paths through $W$ (e.g., $A \leftarrow W \rightarrow Y$, $A \leftarrow W \rightarrow Z \rightarrow Y$) are blocked by conditioning on $W$, and paths through $U_W$ only reach $A$ and $Y$ via $W$.
+Paths through $U_W$ reach $A$ and $Y$ only through $W$, because the SCM assumes $U_W$ is independent of the other $U$'s.
 
-### Additional assumptions for identification
+Substantively, the open paths are: (i) state workers' compensation law and employer practices that shape both the status mix of a workforce and whether workers expect to be paid; (ii) employer practices that determine both who is hired without papers and job conditions (pay type, employer type, crop) that shape beliefs about coverage.
 
-The ATE is identified if we add:
+**Why we cannot "just adjust for $Z$".** Conditioning on the job-condition variables would block path (ii), but it would also block the part of the effect of status that runs *through* job conditions ($A \rightarrow Z \rightarrow Y$), which is part of the total effect we defined in Step 2. Conditioning on a descendant of $A$ can also open new spurious paths when it shares unmeasured causes with other variables. These are exactly Lecture 6c's two reasons for excluding descendants of $A$: avoid blocking the path of interest, and avoid creating new spurious association.
 
-1.  **Independence assumptions on** $U$: $U_A \perp U_Y$ and $U_A \perp U_Z$ (more minimally, the randomization assumption $Y_a \perp A \mid W$ for $a \in \{0,1\}$). Then $W$ satisfies the back-door criterion.
-2.  **Positivity:** $0 < P_0(A = 1 \mid W = w) < 1$ for all $w$ with $P_0(W = w) > 0$. Every covariate pattern must include both authorized and unauthorized workers.
-3.  **Consistency (implicit in the SCM):** if $A_i = a$ then $Y_i = Y_{a,i}$. This requires a well-defined version of "authorized" and "unauthorized".
+### Additional (convenience) assumptions for identification
+
+Following the sufficient conditions in Lecture 6c (slide 13: $U_A \perp U_Y$ **and** either $U_W \perp U_Y$ or $U_W \perp U_A$), the ATE is identified if we add:
+
+1.  **Independence:** $U_A \perp U_Y$ and $U_A \perp U_Z$, i.e., delete both red bidirected arcs. ($U_W$ is already independent of the other $U$'s in $\mathcal{M}^*$.) Then $W$ satisfies the back-door criterion, so the randomization assumption $Y_a \perp A \mid W$ holds for $a \in \{0, 1\}$: no unmeasured common causes of status and perceived coverage once we condition on $W$.
+2.  **Positivity:** $0 < P_0(A = 1 \mid W = w) < 1$ for every $w$ with $P_0(W = w) > 0$. Every combination of gender, age, origin, Indigenous identity, education, survey year, entry year, and region that occurs in the population must include both authorized and unauthorized workers.
+3.  **Consistency** (implicit in the SCM): if $A_i = a$ then $Y_i = Y_{a,i}$, which requires a well-defined version of "authorized" and "unauthorized".
 
 Under these assumptions,
 
 $$
-\Psi^*(P^*) = E_0\big[E_0(Y \mid A = 1, W) - E_0(Y \mid A = 0, W)\big].
+\Psi^*(P^*) = E^*(Y_1) - E^*(Y_0) = E_0\big[E_0(Y \mid A = 1, W) - E_0(Y \mid A = 0, W)\big] = \Psi(P_0).
 $$
 
 ### Plausibility
 
-- **Randomization (weakest link).** Not testable. Region is a six-level proxy for state law (e.g., California's coverage rules differ from those of other states), so within-region state variation remains. Employer characteristics, migrant networks, prior injury experience, and knowledge of rights are unmeasured. Table 1 shows that the two groups differ sharply on every measured confounder except education, which gives little comfort about the unmeasured ones.
-- **Positivity.** There is no *theoretical* violation within foreign-born workers. We excluded US-born workers precisely because they are all authorized ($P(A = 1 \mid \text{US-born}) = 0$). *Practical* violations are likely: workers who entered the US before the 1986 IRCA legalization are overwhelmingly authorized, and the "Other" origin group has 32 authorized versus 2 unauthorized workers. Section 6.9 assesses this formally.
+- **Randomization / independence (weakest link).** Not testable from the data. Region is a six-level proxy for state law (e.g., California's coverage rules differ from other states'), so within-region state variation remains in $U_A \leftrightarrow U_Y$. Employer characteristics, migrant networks, prior injury experience, fear of retaliation, and knowledge of rights are unmeasured. Table 1 shows the two groups differ sharply on every measured confounder except education, which gives little comfort about unmeasured ones.
+- **Positivity.** Positivity is a property of the true distribution $P_0$, so it cannot be *verified* from a sample. We know of a *theoretical* (structural) violation in the full NAWS: US-born workers are all citizens, so $P_0(A = 1 \mid \text{US-born}) = 0$. Following Lecture 6d's first remedy, we **changed the target population** to foreign-born workers. Within that population we know of no structural rule that makes either status impossible for any covariate pattern, but that is a substantive argument, not something the data can confirm. *Practical* violations are likely: among workers who entered before the 1986 IRCA legalization, 455 are authorized and 79 unauthorized; after 2016 the split reverses (27 vs. 223); and the "Other" origin group has 31 authorized vs. 2 unauthorized workers. With eight covariates (two of them continuous), many covariate patterns contain few workers of one status. Section 6.9 assesses this with the estimated propensity scores and weights.
 - **Consistency.** "Authorized" combines citizens, green-card holders, and temporary work permits; "unauthorized" spans very different durations and entry pathways. The effect of a legalization program could differ from the effect of these mixed categories.
 - **Temporality.** The data are cross-sectional. We assume the $W$ variables (most fixed at birth or arrival) precede current status, and that status precedes current beliefs about coverage.
+- **Adjustment-set size.** Lecture 6c recommends a *minimal* sufficient adjustment set, because every added covariate makes positivity harder to satisfy. We keep all eight $W$ because each is a plausible common cause of status and perceived coverage; the course FAQ's data-adaptive reduction is a possible sensitivity analysis.
 
 ### Data or design changes that would improve plausibility
 
-- State of interview (restricted-use NAWS) or linked state workers' compensation rules, to replace region as the policy proxy.
-- Employer-level data (size, insurance, safety-training practices) and worker knowledge of rights or prior injury and claim history, to capture $U_A \leftrightarrow U_Y$ and $U_A \leftrightarrow U_Z$.
+- State of interview (restricted-use NAWS) or linked state workers' compensation rules, to replace region as the policy proxy (addresses $U_A \leftrightarrow U_Y$).
+- Employer-level data (size, insurance, safety-training practices) and worker knowledge of rights or prior injury and claim history (addresses $U_A \leftrightarrow U_Y$ and $U_A \leftrightarrow U_Z$).
 - Longitudinal data with status measured before the outcome, or a natural experiment in status (e.g., DACA eligibility cut-offs) that changes authorization in a way that does not depend on worker characteristics.
+- A larger sample of the sparse strata (early arrivals, recent arrivals, non-Mexican/Central American origin) to reduce practical positivity violations.
 - Separate questions for awareness, legal eligibility, claims filed, and payments received.
 
 ## 5. Statistical estimation problem
 
-**Statistical estimand.**
+**Moving forward without identification (Lecture 6e).** Under $\mathcal{M}^*$ as drawn, $\Psi^*(P^*)$ is not identified. Rather than stopping, we (1) state the assumptions that *would* identify it (Step 4), and (2) define a statistical estimand that comes as close as possible to the causal question. We do **not** add the convenience assumptions to $\mathcal{M}^*$: our knowledge stays as drawn, and we return to the gap between what we know and what we assumed when interpreting the results (Step 7).
 
-Define the conditional mean outcome $\bar{Q}_0(a, w) = E_0(Y \mid A = a, W = w)$ and the propensity score $g_0(1 \mid w) = P_0(A = 1 \mid W = w)$. The target parameter of the observed-data distribution is
+**Observed data.** $O = (W, A, Y) \sim P_0$, with $n = 2{,}748$ i.i.d. copies (complete cases).
+
+**Statistical model.** $\mathcal{M}$ is **non-parametric**: the SCM places no restrictions on the joint distribution of $(W, A, Y)$ (no exclusion restrictions among them, and the independence assumptions involve only unmeasured $U$'s), and adding the convenience assumptions would not change that. $P_0 \in \mathcal{M}$.
+
+**Statistical estimand.** Define the conditional mean outcome $\bar{Q}_0(a, w) = E_0(Y \mid A = a, W = w)$ and the propensity score $g_0(1 \mid w) = P_0(A = 1 \mid W = w)$. The target parameter of the observed-data distribution is the G-computation formula:
 
 $$
 \Psi(P_0) = E_0\big[\bar{Q}_0(1, W) - \bar{Q}_0(0, W)\big] = \sum_w \big[E_0(Y \mid A = 1, W = w) - E_0(Y \mid A = 0, W = w)\big] P_0(W = w),
 $$
 
-which can equivalently be written in weighted form as
+which can equivalently be written in weighted form (used by IPW in Step 6) as
 
 $$
 \Psi(P_0) = E_0\left[\left(\frac{I(A = 1)}{g_0(1 \mid W)} - \frac{I(A = 0)}{g_0(0 \mid W)}\right) Y\right].
 $$
 
-In words: the difference in the probability of believing one is covered between unauthorized and authorized workers with the same baseline characteristics, averaged over the distribution of those characteristics in the target population. Under the identifiability assumptions of Step 4, $\Psi(P_0) = \Psi^*(P^*)$. The secondary estimand is the ratio $E_0[\bar{Q}_0(1, W)] / E_0[\bar{Q}_0(0, W)]$.
+In words: the difference in the probability of believing one is covered between unauthorized and authorized workers with the same baseline characteristics, averaged over the distribution of those characteristics among foreign-born crop workers. $\Psi(P_0)$ is well-defined only if positivity holds, and it equals $\Psi^*(P^*)$ only under the Step 4 assumptions. Even without them, it is an interpretable, covariate-standardized difference in perceived coverage. The secondary estimand is the ratio $E_0[\bar{Q}_0(1, W)] / E_0[\bar{Q}_0(0, W)]$.
 
-**Statistical model.**
-
-$\mathcal{M}$ is non-parametric (no restrictions on $P_0$). This is why we use Super Learner rather than assuming that a main-terms logistic regression is correct; the parametric G-computation estimator is reported because it is required, but it adds a functional-form assumption that our knowledge does not support.
+**Why the model matters for Step 6.** Because $\mathcal{M}$ is non-parametric, we have no knowledge that $\bar{Q}_0$ or $g_0$ follows a main-terms logistic regression. We therefore estimate them with Super Learner for TMLE. The parametric G-computation and IPW estimators are reported because they are required, but they add functional-form assumptions that our knowledge does not support.
 
 ## 6. Estimate
 
@@ -488,7 +510,7 @@ pos_SL  <- positivity_summary %>% filter(model == "Super Learner")
 pos_glm <- positivity_summary %>% filter(model == "Logistic regression")
 ```
 
-**Interpretation.** No covariate pattern has a structurally zero probability of either status, so the positivity assumption is not *theoretically* violated in this foreign-born population. But there are clear *practical* (near) violations. The Super Learner propensity scores range from `r round(pos_SL$min_ps, 3)` to `r round(pos_SL$max_ps, 3)`. `r pos_SL$n_ps_lt_0.025` workers have $\hat{g}(1 \mid W) < 0.025$ and `r pos_SL$n_ps_gt_0.975` have $\hat{g}(1 \mid W) > 0.975$. The largest non-stabilized weight is `r round(pos_SL$max_wt, 1)` (logistic: `r round(pos_glm$max_wt, 1)`), and `r pos_SL$n_wt_gt_10` workers have weights above 10. The extreme weights come from the *recently arrived authorized* worker who looks, on paper, like an unauthorized worker (and the occasional early-arriving unauthorized worker). Before 1986 almost everyone is authorized (the IRCA legalization), and after 2016 almost everyone is unauthorized. The "Other" origin group is almost entirely authorized. The effective sample size of the authorized group falls from `r sum(A == 0)` to about `r round(pos_SL$ESS_auth)`, which is why IPW is the least precise estimator. These are the strata where any estimator must extrapolate. Section 6.10 reports a truncation sensitivity analysis.
+**Interpretation.** Fitted propensity scores cannot establish *theoretical* positivity: that is a property of the true $P_0$ in the population, and we argue for it on substantive grounds in Step 4 (after excluding US-born workers). What the fitted scores can show is the data support in *this sample*, and large weights and a low effective sample size point to *practical* (near) violations. The Super Learner propensity scores range from `r round(pos_SL$min_ps, 3)` to `r round(pos_SL$max_ps, 3)`. `r pos_SL$n_ps_lt_0.025` workers have $\hat{g}(1 \mid W) < 0.025$ and `r pos_SL$n_ps_gt_0.975` have $\hat{g}(1 \mid W) > 0.975$. The largest non-stabilized weight is `r round(pos_SL$max_wt, 1)` (logistic: `r round(pos_glm$max_wt, 1)`), and `r pos_SL$n_wt_gt_10` workers have weights above 10. The extreme weights come from the *recently arrived authorized* worker who looks, on paper, like an unauthorized worker (and the occasional early-arriving unauthorized worker). Before 1986 almost everyone is authorized (the IRCA legalization), and after 2016 almost everyone is unauthorized. The "Other" origin group is almost entirely authorized. The effective sample size of the authorized group falls from `r sum(A == 0)` to about `r round(pos_SL$ESS_auth)`, which is why IPW is the least precise estimator. These are the strata where any estimator must extrapolate. Section 6.10 reports a truncation sensitivity analysis.
 
 ### 6.10 TMLE with Super Learner
 
@@ -581,7 +603,7 @@ results %>% mutate(risk_difference = round(risk_difference, 4))
 
 ### 6.12 Non-parametric bootstrap inference
 
-The bootstrap (Lecture 13c) approximates sampling from $P_0$ by resampling $n$ workers with replacement from the data, re-running the **entire** estimation procedure (including the Super Learner fits) on each resample, and repeating $B$ times. The function below does exactly what Sections 6.5-6.10 did, so each replicate gives all estimators at once. We report the bootstrap standard error, a normal-based 95% CI ($\hat{\Psi} \pm 1.96\,\widehat{SE}$), and a percentile CI (2.5% and 97.5% quantiles).
+The bootstrap (Lecture 13c) approximates sampling from $P_0$ by resampling $n$ workers with replacement from the data, re-running the **entire** estimation procedure (including the Super Learner fits) on each resample, and repeating $B$ times. The function below does exactly what Sections 6.5-6.10 did, so each replicate gives all estimators at once. **TMLE is included in the bootstrap**, as the project instructions require: each replicate refits both Super Learners and re-runs the targeting step. The influence-curve CI from 6.10 is shown only for comparison. We report the bootstrap standard error, a normal-based 95% CI ($\hat{\Psi} \pm 1.96\,\widehat{SE}$), and a percentile CI (2.5% and 97.5% quantiles).
 
 Super Learner is refit twice per replicate, so this is slow. On macOS or Linux it runs in parallel across cores; $B = 500$ took about 43 minutes on a 10-core Mac (much longer if run sequentially on Windows). Results are saved to `analytic/boot_results.rds` and re-used on later renders. Set `rerun_boot <- TRUE` to recompute.
 
@@ -801,6 +823,95 @@ bs <- function(est) boot_summary %>% filter(estimator == est)
 fmt_ci <- function(est) sprintf("%.3f (95%% CI %.3f, %.3f)", bs(est)$estimate,
                                 bs(est)$ci_normal_lower, bs(est)$ci_normal_upper)
 ```
+
+### 7.1 Combined results table
+
+All four required estimators use the same inference method (non-parametric bootstrap, normal-based 95% CI, $B = 500$). The influence-curve interval for TMLE is listed as a check.
+
+```{r}
+main_est <- c(unadjusted = "Unadjusted", gcomp = "G-computation",
+              ipw = "IPW", tmle = "TMLE")
+final_results <- boot_summary %>%
+  filter(estimator %in% names(main_est)) %>%
+  transmute(estimator = main_est[estimator], risk_difference = estimate,
+            se = boot_se, ci_lower = ci_normal_lower, ci_upper = ci_normal_upper,
+            inference = "Bootstrap") %>%
+  add_row(estimator = "TMLE", risk_difference = tmle_RD, se = tmle_SE,
+          ci_lower = tmle_CI[1], ci_upper = tmle_CI[2], inference = "Influence curve")
+final_results %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+```
+
+### 7.2 Forest plot of risk differences with 95% confidence intervals
+
+```{r}
+#| fig-height: 3.5
+forest_df <- final_results %>%
+  filter(inference == "Bootstrap") %>%
+  mutate(estimator = factor(estimator, levels = rev(main_est)),
+         is_tmle   = estimator == "TMLE",
+         rd_label  = sub("-", "−", sprintf("%.3f", risk_difference)))
+
+ggplot(forest_df, aes(x = risk_difference, y = estimator)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_segment(aes(x = ci_lower, xend = ci_upper, yend = estimator), linewidth = 1) +
+  geom_point(aes(shape = is_tmle), size = 4.5, show.legend = FALSE) +
+  scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 18)) +
+  geom_text(aes(label = rd_label, fontface = ifelse(is_tmle, "bold", "plain")),
+            vjust = -1.3, size = 3.8) +
+  scale_x_continuous(limits = c(-0.14, 0.02), breaks = c(-0.12, -0.08, -0.04, 0),
+                     labels = c("−0.12", "−0.08", "−0.04", "0")) +
+  scale_y_discrete(expand = expansion(add = c(0.6, 0.8))) +
+  labs(title = "Risk difference by estimator (bootstrap 95% CI)", x = NULL, y = NULL) +
+  theme_minimal(base_size = 13) +
+  theme(panel.grid = element_blank(),
+        axis.line.x = element_line(color = "grey50"),
+        axis.ticks.x = element_line(color = "grey50"),
+        plot.title = element_text(face = "bold"),
+        plot.title.position = "plot")
+```
+
+### 7.3 D23 responses by work-authorization status
+
+The stacked bar chart shows where the gap comes from: the "No" share is similar in the two groups, and most of the difference is in "Don't know".
+
+```{r}
+#| fig-height: 4
+plot_df <- analysis_data %>%
+  mutate(
+    group    = factor(ifelse(A == 1, "Unauthorized", "Authorized"),
+                      levels = c("Authorized", "Unauthorized")),
+    response = case_when(Y == 1 ~ "Yes",
+                         as.numeric(D23_dk) == 1 ~ "Don't know",
+                         TRUE ~ "No"),
+    response = factor(response, levels = c("Yes", "No", "Don't know"))
+  ) %>%
+  count(group, response) %>%
+  group_by(group) %>%
+  mutate(pct = n / sum(n),
+         group_lab = paste0(group, "\n(n = ", format(sum(n), big.mark = ","), ")")) %>%
+  ungroup() %>%
+  mutate(group_lab = factor(group_lab, levels = unique(group_lab[order(group)])))
+
+plot_df   # check: Don't know about 8.7% (authorized) vs 17.5% (unauthorized)
+
+ggplot(plot_df, aes(x = group_lab, y = pct, fill = response)) +
+  geom_col(width = 0.55, color = "black", linewidth = 0.3) +
+  geom_text(aes(label = paste0(scales::percent(pct, accuracy = 0.1), " (", n, ")")),
+            position = position_stack(vjust = 0.5), size = 3.5) +
+  scale_fill_manual(values = c("Yes" = "white", "No" = "grey80", "Don't know" = "grey60"),
+                    breaks = c("Yes", "No", "Don't know")) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1), expand = c(0, 0)) +
+  labs(title = "D23 responses by work authorization status",
+       subtitle = "\"If injured at work, do you get any payment while recuperating?\"",
+       x = NULL, y = "Percent of workers", fill = "Response") +
+  theme_classic(base_size = 12) +
+  theme(legend.position = "right",
+        plot.title = element_text(face = "bold", size = 12),
+        plot.subtitle = element_text(size = 10),
+        axis.text.x = element_text(color = "black", size = 11))
+```
+
+### 7.4 Interpretation
 
 **Statistical interpretation.** The TMLE estimate of $\Psi(P_0)$ is `r fmt_ci("tmle")` (bootstrap). After adjusting for gender, age, origin, Indigenous identity, education, survey year, entry year, and region, the probability of believing one is covered by workers' compensation is about `r round(-100 * tmle_RD, 1)` percentage points lower among unauthorized than among authorized foreign-born crop workers, standardized to the covariate distribution of the sample. Parametric G-computation gives `r fmt_ci("gcomp")`, IPW gives `r fmt_ci("ipw")`, and the unadjusted estimate is `r fmt_ci("unadjusted")`.
 
