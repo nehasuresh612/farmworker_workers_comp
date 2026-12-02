@@ -1,0 +1,813 @@
+---
+title: "PBHLTH 252D Final Project: Worker Compensation Utilization & US Farmworkers"
+subtitle: "Work Authorization and Perceived Workers' Compensation Coverage, FY 2020–2022"
+author: "PBHLTH Group 2: Neha Suresh, Jeffrey Moridani, Dongchi Xue, and Vaibhavi N. Kulkarni"
+date: "`r Sys.Date()`"
+format:
+  pdf:
+    toc: true
+    number-sections: true
+    geometry: margin=1in
+execute:
+  echo: true
+  warning: true
+  message: false
+---
+
+# Worker Compensation Utilization & US Farmworkers
+
+## Project Scope and Contribution Notes
+
+**Research question.**
+
+What is the effect of work-authorization status (unauthorized vs. authorized) on self-reported known access to workers' compensation among foreign-born US crop workers interviewed in the National Agricultural Workers Survey (NAWS), FY 2020–2022?
+
+Counterfactual question: what proportion of these workers would believe workers' compensation would pay them while recovering from a workplace injury or illness if all were unauthorized, compared with if all were work-authorized?
+
+**NOTE**: We frame the outcome as **KNOWN** access, reflecting that workers' compensation benefits workers only when they know their entitlement and use it.
+
+**Outcome definition.**
+
+NAWS item D23 asks whether the worker believes they *would* be paid while recuperating from a work-related injury or illness. It is asked of every worker (not only injured workers), and is answered by all 2,763 workers in the analytic file. `Y = 1` if D23 = 1 (yes) and `Y = 0` if D23 = 0 (no) or 95 (don't know). "Don't know" is counted as *not* knowing one is covered. Section 6.13 shows that this coding choice drives much of the estimated gap, and Section 6.14 treats "don't know" as a missing outcome instead.
+
+**Contribution statement.**
+
+- Jeffrey is credited for the initial NAWS data preparation/cleaning work (`Data_Cleaning_Script.R`). Dongchi is credited to the initial draft of data cleaning. This document makes the merge and analysis transformations explicit and reproducible so that the group can verify, rerun, and extend them. See the `data/` folder for both the raw and clean data renditions.
+- Neha contributed to the Step 6 section (Estimate). Vaibhavi contributed to the IPW calculations.
+- Dongchi contributed to code for the Step 7 section (Appropriately interpret results).
+- Everyone has verified the results for Step 6.
+
+## 0. Research question and target population
+
+The target population is foreign-born US crop workers represented in the NAWS sampling frame during FY 2020–2022 (H-2A visa workers are not sampled by NAWS). The exposure is current work-authorization status: unauthorized (`CURRSTAT = 4`, `A = 1`) versus authorized (`CURRSTAT = 1, 2, or 3`: citizen, green card, other work authorization; `A = 0`). The outcome is perceived/known access to workers' compensation (D23, as above).
+
+The policy motivation is that compensation after a workplace injury (including heat-related illness) lets workers stop working and recover without being pushed back into unsafe conditions by piece-rate pay or fear of job loss. The outcome is intentionally *not* legal eligibility: it captures workers' belief that they are covered, which reflects awareness, employer practices, and expectations about claiming.
+
+## 1. Causal model: SCM, assumptions, and DAG
+
+Endogenous variables $X = (W, A, Z, Y)$:
+
+- $W = (W_1,\dots,W_8)$: baseline characteristics determined before current legal status: 1) gender, 2) age, 3) country of birth (origin), 4) Indigenous identity, 5) education, 6) survey year, 7) year of first US entry, 8) region.
+- $A$: work-authorization status (1 = unauthorized, 0 = authorized).
+- $Z$: job conditions and acculturation (English ability, years in farm work, employer type, pay type, wage, crop, migrant status, family accompaniment).
+  - These are plausibly *affected by* legal status, so they are mediators and are **not** adjusted for.
+- $Y$: perceived workers' compensation coverage (1 = believes covered).
+
+Background (unmeasured) variables
+
+$U = (U_W, U_A, U_Z, U_Y) \sim P_U$.
+
+Structural equations:
+
+$$
+W = f_W(U_W), \quad A = f_A(W, U_A), \quad Z = f_Z(W, A, U_Z), \quad Y = f_Y(W, A, Z, U_Y).
+$$
+
+**Exclusion restrictions.** None: every variable is allowed to depend on every variable that precedes it.
+
+**Independence assumptions (as drawn in the slides' DAG).** $U_W$ is independent of the other $U$'s; $U_Z \perp U_Y$. We do **not** assume $U_A \perp U_Y$ or $U_A \perp U_Z$: state law, employer practices, and migrant networks plausibly affect both legal status and job conditions/perceived coverage (the red bidirected arrows in the DAG).
+
+```{mermaid}
+flowchart LR
+  UW((U_W)) --> W[W1-W8: gender, age, origin, Indigenous, education, survey yr, entry yr, region]
+  W --> A[A: unauthorized]
+  W --> Z[Z: job conditions, acculturation]
+  W --> Y[Y: perceived coverage]
+  A --> Y
+  A --> Z
+  Z --> Y
+  UA((U_A)) --> A
+  UZ((U_Z)) --> Z
+  UY((U_Y)) --> Y
+  UA <-.-> UY
+  UA <-.-> UZ
+```
+
+All variables come from one cross-sectional interview, so the ordering $W \to A \to Z \to Y$ is the assumed causal order, not the order of measurement.
+
+## 2. Target causal effect
+
+Counterfactual outcomes are generated by intervening on the SCM to set $A = a$: $Y_a = f_Y(W, a, Z_a, U_Y)$, where $Z_a = f_Z(W, a, U_Z)$. Because we let $Z$ respond to the intervention, this is the **total** effect of status. The target causal parameter is the average treatment effect (ATE) on the risk-difference scale:
+
+$$
+\Psi^*(P^*) = E^*(Y_1) - E^*(Y_0) = P^*(Y_1 = 1) - P^*(Y_0 = 1),
+$$
+
+and secondarily the causal risk ratio $P^*(Y_1 = 1)/P^*(Y_0 = 1)$. A negative ATE means perceived coverage would be lower if all workers were unauthorized than if all were authorized. Legal status is not a treatment that can simply be assigned; the closest real-world intervention is a legalization program that grants work authorization (setting $A = 0$). The counterfactuals are therefore conceptual, and consistency is discussed in Step 4.
+
+## 3. Observed data and statistical model
+
+For each sampled worker the observed data are $O_i = (W_i, A_i, Y_i)$, $i = 1, \dots, n$, assumed to be $n$ i.i.d. draws from a distribution $P_0$ compatible with the SCM. ($Z$ is partly measured but not used, because it is a mediator.) The SCM places no restrictions on the joint distribution of $(W, A, Y)$: there are no exclusion restrictions among these variables and the independence assumptions involve only unmeasured $U$'s. The statistical model $\mathcal{M}$ is therefore **non-parametric**.
+
+NAWS has survey weights (`PWTYCRD`) and a clustered, stratified design. Following the course convention, the analyses below are unweighted and treat observations as i.i.d.; this is a stated limitation.
+
+## 4. Identify
+
+### Is the effect identified under $\mathcal{M}^*$?
+
+**No.** Identification of the ATE requires the randomization (no unmeasured confounding) assumption $Y_a \perp A \mid W$, which holds if $W$ satisfies the back-door criterion: (i) no node in $W$ is a descendant of $A$, and (ii) $W$ blocks every back-door path from $A$ to $Y$.
+
+Condition (i) holds by construction: all eight $W$ variables are pre-status, and the mediators $Z$ are excluded from the adjustment set. Condition (ii) fails under the causal model as drawn, because two back-door paths run through unmeasured factors that adjusting for $W$ cannot block:
+
+1.  $A \leftarrow U_A \leftrightarrow U_Y \rightarrow Y$ (for example, state law or employer practices affect both who is unauthorized in a given workforce and whether workers believe they are covered).
+2.  $A \leftarrow U_A \leftrightarrow U_Z \rightarrow Z \rightarrow Y$ (for example, employer practices affect both who is hired with or without papers and job conditions that shape beliefs about coverage).
+
+Paths through $W$ (e.g., $A \leftarrow W \rightarrow Y$, $A \leftarrow W \rightarrow Z \rightarrow Y$) are blocked by conditioning on $W$, and paths through $U_W$ only reach $A$ and $Y$ via $W$.
+
+### Additional assumptions for identification
+
+The ATE is identified if we add:
+
+1.  **Independence assumptions on** $U$: $U_A \perp U_Y$ and $U_A \perp U_Z$ (more minimally, the randomization assumption $Y_a \perp A \mid W$ for $a \in \{0,1\}$). Then $W$ satisfies the back-door criterion.
+2.  **Positivity:** $0 < P_0(A = 1 \mid W = w) < 1$ for all $w$ with $P_0(W = w) > 0$. Every covariate pattern must include both authorized and unauthorized workers.
+3.  **Consistency (implicit in the SCM):** if $A_i = a$ then $Y_i = Y_{a,i}$. This requires a well-defined version of "authorized" and "unauthorized".
+
+Under these assumptions,
+
+$$
+\Psi^*(P^*) = E_0\big[E_0(Y \mid A = 1, W) - E_0(Y \mid A = 0, W)\big].
+$$
+
+### Plausibility
+
+- **Randomization (weakest link).** Not testable. Region is a six-level proxy for state law (e.g., California's coverage rules differ from those of other states), so within-region state variation remains. Employer characteristics, migrant networks, prior injury experience, and knowledge of rights are unmeasured. Table 1 shows that the two groups differ sharply on every measured confounder except education, which gives little comfort about the unmeasured ones.
+- **Positivity.** There is no *theoretical* violation within foreign-born workers. We excluded US-born workers precisely because they are all authorized ($P(A = 1 \mid \text{US-born}) = 0$). *Practical* violations are likely: workers who entered the US before the 1986 IRCA legalization are overwhelmingly authorized, and the "Other" origin group has 32 authorized versus 2 unauthorized workers. Section 6.9 assesses this formally.
+- **Consistency.** "Authorized" combines citizens, green-card holders, and temporary work permits; "unauthorized" spans very different durations and entry pathways. The effect of a legalization program could differ from the effect of these mixed categories.
+- **Temporality.** The data are cross-sectional. We assume the $W$ variables (most fixed at birth or arrival) precede current status, and that status precedes current beliefs about coverage.
+
+### Data or design changes that would improve plausibility
+
+- State of interview (restricted-use NAWS) or linked state workers' compensation rules, to replace region as the policy proxy.
+- Employer-level data (size, insurance, safety-training practices) and worker knowledge of rights or prior injury and claim history, to capture $U_A \leftrightarrow U_Y$ and $U_A \leftrightarrow U_Z$.
+- Longitudinal data with status measured before the outcome, or a natural experiment in status (e.g., DACA eligibility cut-offs) that changes authorization in a way that does not depend on worker characteristics.
+- Separate questions for awareness, legal eligibility, claims filed, and payments received.
+
+## 5. Statistical estimation problem
+
+**Statistical estimand.**
+
+Define the conditional mean outcome $\bar{Q}_0(a, w) = E_0(Y \mid A = a, W = w)$ and the propensity score $g_0(1 \mid w) = P_0(A = 1 \mid W = w)$. The target parameter of the observed-data distribution is
+
+$$
+\Psi(P_0) = E_0\big[\bar{Q}_0(1, W) - \bar{Q}_0(0, W)\big] = \sum_w \big[E_0(Y \mid A = 1, W = w) - E_0(Y \mid A = 0, W = w)\big] P_0(W = w),
+$$
+
+which can equivalently be written in weighted form as
+
+$$
+\Psi(P_0) = E_0\left[\left(\frac{I(A = 1)}{g_0(1 \mid W)} - \frac{I(A = 0)}{g_0(0 \mid W)}\right) Y\right].
+$$
+
+In words: the difference in the probability of believing one is covered between unauthorized and authorized workers with the same baseline characteristics, averaged over the distribution of those characteristics in the target population. Under the identifiability assumptions of Step 4, $\Psi(P_0) = \Psi^*(P^*)$. The secondary estimand is the ratio $E_0[\bar{Q}_0(1, W)] / E_0[\bar{Q}_0(0, W)]$.
+
+**Statistical model.**
+
+$\mathcal{M}$ is non-parametric (no restrictions on $P_0$). This is why we use Super Learner rather than assuming that a main-terms logistic regression is correct; the parametric G-computation estimator is reported because it is required, but it adds a functional-form assumption that our knowledge does not support.
+
+## 6. Estimate
+
+### 6.1 Setup, packages, and running the cleaning script
+
+All data cleaning lives in `Data_Cleaning_Script.R` at the project root, and this document **runs that script directly** rather than re-implementing any of it. That keeps the report and the script from drifting apart: change the script, re-render, and every number in this section updates.
+
+Because Quarto renders with the document's own folder as the working directory, and the script's paths are relative to that same folder (`data/raw/` in, `data/clean/` out), the call below works without any path configuration. Expect it to take about seven seconds, since it re-reads both \~26 MB extracts on each render.
+
+The script writes five artifacts to `data/clean/`:
+
+| File | Contents |
+|------------------------------------|------------------------------------|
+| `naws_analytic_fy2022.rds` | 2,763 workers x 26 columns. Preferred input: `.rds` preserves factor levels, the `.csv` does not. |
+| `naws_analytic_fy2022.csv` | Same data for non-R users. |
+| `flow_log.csv` | Row counts after each restriction, 73,909 to 2,763. |
+| `data_dictionary.csv` | Type, missingness, label, and causal role for each column. |
+| `sessionInfo.txt` | Package versions at time of cleaning. |
+
+The filename says `fy2022` but the file contains **FY 2020-2022**; the name is kept for compatibility with what the group has already shared.
+
+**What the script does, in order.** Each step is logged to `flow_log.csv`:
+
+1.  **Merge** the A2E extract (200 person-level columns) to the F2Y extract (160 job/income columns) on `FWID`, after asserting that `FWID` is unique within each extract, that the two extracts cover the same set of workers, and that the duplicated `FY` and `PWTYCRD` fields agree row by row. `FY` and `PWTYCRD` are kept from A2E only, so the merged file has one copy of each. 73,909 rows x 357 columns.
+2.  **Restrict to FY 2020-2022.** 3,717 workers (1,119 / 1,199 / 1,399).
+3.  **Restrict to foreign-born workers** (`FOREIGNB == 1`), dropping 925 US-born workers and one missing value. This is a positivity decision: US-born workers in the NAWS frame are citizens, so $P(A = 1 \mid \text{US-born}) = 0$ exactly and those strata carry no exposure information. The script uses `FOREIGNB` rather than `A07 != 1` deliberately, because the 16 Puerto Rico-born workers (`A07 == 2`) are US citizens that the `A07` rule would misclassify as possibly unauthorized.
+4.  **Exposure** `A = 1` if `currstat == 4` (unauthorized), `A = 0` if `currstat` is 1, 2, or 3 (citizen, green card, other work authorization). 28 workers with missing `currstat` are dropped: status is undefined for them, so they are outside the target population. 2,763 remain (1,028 authorized, 1,735 unauthorized).
+5.  **Outcome** `Y` from D23, which asks whether the worker believes they would be paid while recovering from a work injury. `Y = 1` if `D23 == 1`; `Y = 0` if `D23` is 0 (no) or 95 (don't know). The script also retains `Y_cert`, which sets don't-know responses to `NA` instead of zero, and the `D23_dk` flag.
+6.  **Recodes undocumented codes to `NA`:** `D11 == 97` (43 rows) and `CROP` codes 128/997 (13 rows).
+7.  **Derives covariates** `region` (named levels from `REGION6`), `ca`, `origin3` (Mexico / Central America / Other, from `A07`), `educ_yrs` (`A09`), `entry_year` (`A08`), and factor-izes `A05`, `D11`, `CROP`, `EMPLOYED`, `B07`, `FY`.
+8.  **Keeps 26 analytic columns.** The data dictionary labels each with its causal role: `W1`-`W8` are pre-exposure confounders; the post-exposure block (`A05`, `B07`, `NUMYRSFW`, `EMPLOYED`, `D11`, `WAGET1`, `CROP`, `ACCOMP`, `MIGRANT`) is the mediator set $Z$, flagged for sensitivity analyses only.
+
+```{r}
+# Required packages
+library(tidyverse)
+library(tableone)
+library(SuperLearner)
+library(tmle)
+library(glmnet)   # SL.glmnet: penalized (lasso) logistic regression
+library(gam)      # SL.gam: generalized additive models
+library(earth)    # SL.earth: multivariate adaptive regression splines
+library(boot)
+
+set.seed(252)
+
+# Run the full cleaning pipeline. Leaves the cleaned data frame in `d`,
+# the step-by-step counts in `flow`, and rewrites everything in data/clean/.
+# capture.output() swallows the trailing bare `dict` / `flow` autoprints.
+invisible(capture.output(source("Data_Cleaning_Script.R")))
+
+stopifnot(exists("d"), is.data.frame(d))
+cat("Analytic dataset:", nrow(d), "workers x", ncol(d), "columns\n")
+stopifnot(nrow(d) == 2763)   # fails loudly if a cleaning step changes N
+
+flow
+```
+
+### 6.2 Analysis sample and adjustment set
+
+The adjustment set is the eight pre-exposure variables `W1`-`W8` from the DAG.
+
+```{r}
+W_vars <- c("GENDER", "AGE", "origin3", "Indigenous", "educ_yrs",
+            "FY", "entry_year", "region")
+
+# A and Y stay numeric 0/1 (glm, SuperLearner and tmle all need that).
+# Nominal covariates stay factors so every learner dummy-codes them;
+# integer-coding region would impose a false ordering.
+analysis_data <- d %>%
+  mutate(
+    GENDER     = factor(GENDER, levels = c(0, 1), labels = c("male", "female")),
+    Indigenous = factor(Indigenous, levels = c(0, 1),
+                        labels = c("non-Indigenous", "Indigenous")),
+    A = as.numeric(A),
+    Y = as.numeric(Y)
+  ) %>%
+  select(FWID, A, Y, Y_cert, D23_dk, all_of(W_vars)) %>%
+  drop_na(A, Y, all_of(W_vars))      # Y_cert is allowed to be NA (Section 6.14)
+
+n <- nrow(analysis_data)
+cat("Analytic file:", nrow(d), "workers\n")
+cat("Complete on A, Y, and all W:", n, "workers\n")
+cat("Dropped for covariate missingness:", nrow(d) - n, "\n\n")
+print(colSums(is.na(d[, W_vars])))
+
+cat("\nAuthorized:", sum(analysis_data$A == 0),
+    "| Unauthorized:", sum(analysis_data$A == 1),
+    "| Unauthorized proportion:", round(mean(analysis_data$A), 4), "\n")
+cat("Known-access proportion:", round(mean(analysis_data$Y), 4), "\n")
+```
+
+The complete-case restriction removes 15 of 2,763 workers (0.5%), from `educ_yrs` (11 missing), `entry_year` (3), and `AGE` (1). Neither exposure nor outcome is missing in the analytic file.
+
+### 6.3 Descriptive table (Table 1)
+
+```{r}
+table_vars  <- c("Y", W_vars)
+factor_vars <- c("Y", "GENDER", "origin3", "Indigenous", "FY", "region")
+
+tab1 <- CreateTableOne(vars = table_vars, strata = "A", data = analysis_data,
+                       factorVars = factor_vars, includeNA = TRUE)
+print(tab1, showAllLevels = TRUE, quote = FALSE, noSpaces = TRUE)
+```
+
+The groups differ sharply on almost every candidate confounder: mean age about 50 versus 41 years, mean year of first US entry 1990 versus 2003, 3.7% versus 17.5% Indigenous, and 21% versus 31% female. Only education is balanced. Confounding is a live concern and the unadjusted contrast should not be read causally.
+
+### 6.4 Overview of the estimators
+
+All three adjusted estimators target the same $\Psi(P_0)$ from Step 5 but use different pieces of $P_0$:
+
+| Estimator | Uses | Consistent if | Main weakness |
+|------------------|------------------|------------------|------------------|
+| Unadjusted | $\hat{E}(Y \mid A)$ | no confounding | ignores $W$ |
+| G-computation (simple substitution) | $\hat{\bar{Q}}(A, W)$ | $\hat{\bar{Q}}$ consistent | biased if outcome model misspecified |
+| IPW | $\hat{g}(1 \mid W)$ | $\hat{g}$ consistent | unstable with near-positivity violations |
+| TMLE | both | either $\hat{\bar{Q}}$ or $\hat{g}$ consistent (double robust) | still sensitive to extreme $\hat{g}$ |
+
+We first compute the required parametric versions (main-terms logistic regression), then estimate $\bar{Q}_0$ and $g_0$ with Super Learner and use those fits for TMLE (required) and for SL-based G-computation and IPW (optional).
+
+```{r}
+Y <- analysis_data$Y
+A <- analysis_data$A
+W <- as.data.frame(analysis_data[, W_vars])   # factors kept (glm formulas, tmle)
+
+# Super Learner gets an explicitly dummy-coded copy of W: SL.gam cannot smooth
+# factor columns (it errors and is silently dropped), and dummy-coding also
+# keeps every learner from treating nominal codes as ordered numbers.
+make_design <- function(W) {
+  mm <- model.matrix(~ ., data = W)[, -1, drop = FALSE]
+  colnames(mm) <- make.names(colnames(mm))
+  as.data.frame(mm)
+}
+W_mm <- make_design(W)
+
+# X = (A, W) for the outcome regression; X1/X0 set everyone's A to 1/0
+X  <- data.frame(A = A, W_mm)
+X1 <- X; X1$A <- 1
+X0 <- X; X0$A <- 0
+
+Q_formula <- as.formula(paste("Y ~ A +", paste(W_vars, collapse = " + ")))
+g_formula <- as.formula(paste("A ~",     paste(W_vars, collapse = " + ")))
+
+# Helper: bound predicted probabilities away from 0 and 1
+bound <- function(p, lo) pmin(pmax(p, lo), 1 - lo)
+```
+
+### 6.5 Unadjusted estimator
+
+```{r}
+risk_unauth   <- mean(Y[A == 1])
+risk_auth     <- mean(Y[A == 0])
+unadjusted_RD <- risk_unauth - risk_auth
+unadjusted_RR <- risk_unauth / risk_auth
+
+data.frame(estimator = "Unadjusted", risk_unauthorized = risk_unauth,
+           risk_authorized = risk_auth, risk_difference = unadjusted_RD,
+           risk_ratio = unadjusted_RR)
+```
+
+### 6.6 Parametric G-computation (simple substitution estimator)
+
+Three steps (Lecture 8b): (1) regress $Y$ on $A$ and $W$; (2) use the fit to predict every worker's outcome with $A$ set to 1 and again with $A$ set to 0; (3) average the predictions and take the difference. This standardizes the outcome to the covariate distribution of the whole sample. The regression is a main-terms logistic model, which assumes no interactions between status and covariates and a linear logit; that is an assumption, not knowledge.
+
+```{r}
+Q_fit  <- glm(Q_formula, data = analysis_data, family = binomial())
+# glm needs the factor-coded data, with A set to 1 / 0 for everyone
+data_A1 <- analysis_data; data_A1$A <- 1
+data_A0 <- analysis_data; data_A0$A <- 0
+Q1_glm <- predict(Q_fit, newdata = data_A1, type = "response")
+Q0_glm <- predict(Q_fit, newdata = data_A0, type = "response")
+
+gcomp_risk1 <- mean(Q1_glm)
+gcomp_risk0 <- mean(Q0_glm)
+gcomp_RD    <- gcomp_risk1 - gcomp_risk0
+gcomp_RR    <- gcomp_risk1 / gcomp_risk0
+
+data.frame(estimator = "Parametric G-computation", risk_unauthorized = gcomp_risk1,
+           risk_authorized = gcomp_risk0, risk_difference = gcomp_RD,
+           risk_ratio = gcomp_RR)
+```
+
+### 6.7 Super Learner for $\bar{Q}_0(A, W)$ and $g_0(1 \mid W)$
+
+Library (following the course FAQ): the mean (`SL.mean`, the benchmark), main-terms logistic regression (`SL.glm`), lasso (`SL.glmnet`), generalized additive models (`SL.gam`), and multivariate adaptive regression splines (`SL.earth`). Super Learner uses 10-fold cross-validation to estimate each learner's risk (mean squared error, i.e., the Brier score for a binary outcome), and then finds the convex combination of learners that minimizes cross-validated risk.
+
+```{r}
+SL_library <- c("SL.mean", "SL.glm", "SL.glmnet", "SL.gam", "SL.earth")
+
+set.seed(252)
+SL_Q <- SuperLearner(Y = Y, X = X, family = binomial(),
+                     SL.library = SL_library, cvControl = list(V = 10))
+set.seed(252)
+SL_g <- SuperLearner(Y = A, X = W_mm, family = binomial(),
+                     SL.library = SL_library, cvControl = list(V = 10))
+
+SL_Q
+SL_g
+
+# Initial outcome predictions under observed A, A = 1, and A = 0
+QAW_SL <- as.numeric(predict(SL_Q, newdata = X,  onlySL = TRUE)$pred)
+Q1W_SL <- as.numeric(predict(SL_Q, newdata = X1, onlySL = TRUE)$pred)
+Q0W_SL <- as.numeric(predict(SL_Q, newdata = X0, onlySL = TRUE)$pred)
+
+# Estimated propensity score P(A = 1 | W)
+g1W_SL <- as.numeric(SL_g$SL.predict)
+```
+
+#### Assessing Super Learner performance (cross-validated risk)
+
+`SL_Q$cvRisk` and `SL_g$cvRisk` above are the cross-validated risks of each candidate. To evaluate the *ensemble itself* honestly, we nest it in an outer layer of cross-validation with `CV.SuperLearner` (Lab 4). This shows how Super Learner, the discrete Super Learner (best single learner chosen in each fold), and each candidate perform on data not used to fit them.
+
+```{r}
+cv_par <- if (.Platform$OS.type == "unix") "multicore" else "seq"
+
+set.seed(252)
+CV_SL_Q <- CV.SuperLearner(Y = Y, X = X, family = binomial(),
+                           SL.library = SL_library, cvControl = list(V = 10),
+                           innerCvControl = list(list(V = 10)), parallel = cv_par)
+set.seed(252)
+CV_SL_g <- CV.SuperLearner(Y = A, X = W_mm, family = binomial(),
+                           SL.library = SL_library, cvControl = list(V = 10),
+                           innerCvControl = list(list(V = 10)), parallel = cv_par)
+
+cv_tab <- function(cvsl, label) {
+  s <- summary(cvsl)$Table
+  s$model <- label
+  s$rel_to_mean <- s$Ave / s$Ave[s$Algorithm == "SL.mean_All"]
+  s
+}
+cv_risk_table <- bind_rows(cv_tab(CV_SL_Q, "Outcome Q(A,W)"),
+                           cv_tab(CV_SL_g, "Propensity g(W)"))
+cv_risk_table %>% mutate(across(where(is.numeric), ~ round(.x, 4)))
+
+plot(CV_SL_Q) + ggtitle("CV risk: outcome regression E(Y | A, W)")
+plot(CV_SL_g) + ggtitle("CV risk: propensity score P(A = 1 | W)")
+```
+
+**Interpretation.** For the outcome regression, every learner improves only modestly on `SL.mean` (cross-validated MSE about `r round(cv_risk_table$Ave[cv_risk_table$model == "Outcome Q(A,W)" & cv_risk_table$Algorithm == "Super Learner"], 4)` for Super Learner versus `r round(cv_risk_table$Ave[cv_risk_table$model == "Outcome Q(A,W)" & cv_risk_table$Algorithm == "SL.mean_All"], 4)` for the mean). Perceived coverage is hard to predict from these eight demographic variables, which is plausible because coverage depends on employer and state factors we do not observe. For the propensity score, the gain over the mean is large (about `r round(100*(1 - cv_risk_table$rel_to_mean[cv_risk_table$model == "Propensity g(W)" & cv_risk_table$Algorithm == "Super Learner"]))`% lower risk). The covariates, especially entry year and age, strongly predict status, which is the source of the confounding and of the positivity concerns below. In both models the flexible learners (`SL.gam`, `SL.earth`) receive most of the ensemble weight and beat main-terms `SL.glm`. This suggests that the parametric logistic models in 6.6 and 6.8 are somewhat misspecified (e.g., nonlinear effects of entry year and age). Super Learner performs at least as well as the best single learner, as expected. Low risk for $g$ is good for prediction but means less overlap; predictive performance does not establish causal identification.
+
+### 6.8 Inverse probability weighting (IPW)
+
+IPW reweights each worker by the inverse of the probability of the status they actually have, so that the reweighted authorized and unauthorized groups each resemble the whole sample on $W$ (Lecture 9b). Non-stabilized weights are $1/\hat{g}(1 \mid W_i)$ for unauthorized workers and $1/\hat{g}(0 \mid W_i)$ for authorized workers. We report the Horvitz-Thompson (HT) estimator from Lab 3, $\frac{1}{n}\sum_i \left[\frac{I(A_i=1)}{\hat{g}(1 \mid W_i)} - \frac{I(A_i=0)}{\hat{g}(0 \mid W_i)}\right] Y_i$, and the stabilized (modified HT, or Hájek) version, which divides by the sum of the weights in each group. We treat the stabilized version as primary because it is bounded within \[-1, 1\] for a binary outcome.
+
+```{r}
+ipw_ate <- function(Y, A, g1W, lo = 0) {
+  g1  <- bound(g1W, lo)
+  wt1 <- as.numeric(A == 1) / g1
+  wt0 <- as.numeric(A == 0) / (1 - g1)
+  c(risk1_stab = sum(wt1 * Y) / sum(wt1),
+    risk0_stab = sum(wt0 * Y) / sum(wt0),
+    HT   = mean(wt1 * Y) - mean(wt0 * Y),
+    stab = sum(wt1 * Y) / sum(wt1) - sum(wt0 * Y) / sum(wt0))
+}
+
+# Parametric propensity score (main-terms logistic regression)
+g_fit   <- glm(g_formula, data = analysis_data, family = binomial())
+g1W_glm <- as.numeric(predict(g_fit, type = "response"))
+
+ipw_glm <- ipw_ate(Y, A, g1W_glm)
+ipw_SL  <- ipw_ate(Y, A, g1W_SL)
+
+ipw_RD <- ipw_glm[["stab"]]
+ipw_risk1 <- ipw_glm[["risk1_stab"]]; ipw_risk0 <- ipw_glm[["risk0_stab"]]
+
+rbind(`IPW, logistic g` = ipw_glm, `IPW, Super Learner g` = ipw_SL)
+```
+
+### 6.9 Positivity assessment: propensity scores and weights
+
+```{r}
+ps_df <- bind_rows(
+  data.frame(model = "Logistic regression", ps = g1W_glm, A = A),
+  data.frame(model = "Super Learner",       ps = g1W_SL,  A = A)) %>%
+  mutate(status = factor(A, levels = c(0, 1), labels = c("authorized", "unauthorized")),
+         weight = ifelse(A == 1, 1 / ps, 1 / (1 - ps)))
+
+ggplot(ps_df, aes(x = ps, fill = status)) +
+  geom_histogram(position = "identity", alpha = 0.5, bins = 40) +
+  facet_wrap(~ model, ncol = 1) +
+  labs(x = "Estimated propensity score  P(A = 1 | W)", y = "Number of workers",
+       fill = NULL, title = "Estimated propensity scores by work-authorization status") +
+  theme_minimal()
+
+ggplot(ps_df, aes(x = weight)) +
+  geom_histogram(bins = 60) +
+  scale_x_log10() +
+  facet_wrap(~ model, ncol = 1) +
+  labs(x = "Non-stabilized weight (log scale)", y = "Number of workers",
+       title = "Distribution of non-stabilized IPW weights") +
+  theme_minimal()
+
+# Numeric summary of propensity scores and weights
+positivity_summary <- ps_df %>%
+  group_by(model) %>%
+  summarise(min_ps = min(ps), q01_ps = quantile(ps, .01), median_ps = median(ps),
+            q99_ps = quantile(ps, .99), max_ps = max(ps),
+            n_ps_lt_0.025 = sum(ps < 0.025), n_ps_gt_0.975 = sum(ps > 0.975),
+            mean_wt = mean(weight), q99_wt = quantile(weight, .99),
+            max_wt = max(weight), n_wt_gt_10 = sum(weight > 10),
+            n_wt_gt_20 = sum(weight > 20),
+            # effective sample size within each exposure group
+            ESS_unauth = sum(weight[A == 1])^2 / sum(weight[A == 1]^2),
+            ESS_auth   = sum(weight[A == 0])^2 / sum(weight[A == 0]^2),
+            .groups = "drop")
+positivity_summary %>% mutate(across(where(is.numeric), ~ round(.x, 3))) %>%
+  pivot_longer(-model) %>% pivot_wider(names_from = model, values_from = value)
+
+# Which authorized workers get the largest weights? (near-violations)
+ps_df %>% filter(model == "Super Learner") %>%
+  bind_cols(analysis_data[, W_vars]) %>%
+  arrange(desc(weight)) %>% select(status, ps, weight, origin3, entry_year, AGE, region) %>%
+  head(8)
+
+# Data support by entry period: the source of the near-violations
+table(entry_period = cut(analysis_data$entry_year, c(1950, 1986, 1996, 2006, 2016, 2023)),
+      A = analysis_data$A)
+table(origin = analysis_data$origin3, A = analysis_data$A)
+```
+
+```{r}
+#| include: false
+pos_SL  <- positivity_summary %>% filter(model == "Super Learner")
+pos_glm <- positivity_summary %>% filter(model == "Logistic regression")
+```
+
+**Interpretation.** No covariate pattern has a structurally zero probability of either status, so the positivity assumption is not *theoretically* violated in this foreign-born population. But there are clear *practical* (near) violations. The Super Learner propensity scores range from `r round(pos_SL$min_ps, 3)` to `r round(pos_SL$max_ps, 3)`. `r pos_SL$n_ps_lt_0.025` workers have $\hat{g}(1 \mid W) < 0.025$ and `r pos_SL$n_ps_gt_0.975` have $\hat{g}(1 \mid W) > 0.975$. The largest non-stabilized weight is `r round(pos_SL$max_wt, 1)` (logistic: `r round(pos_glm$max_wt, 1)`), and `r pos_SL$n_wt_gt_10` workers have weights above 10. The extreme weights come from the *recently arrived authorized* worker who looks, on paper, like an unauthorized worker (and the occasional early-arriving unauthorized worker). Before 1986 almost everyone is authorized (the IRCA legalization), and after 2016 almost everyone is unauthorized. The "Other" origin group is almost entirely authorized. The effective sample size of the authorized group falls from `r sum(A == 0)` to about `r round(pos_SL$ESS_auth)`, which is why IPW is the least precise estimator. These are the strata where any estimator must extrapolate. Section 6.10 reports a truncation sensitivity analysis.
+
+### 6.10 TMLE with Super Learner
+
+TMLE (Lectures 12b-12c, Lab 5) starts from the Super Learner estimate $\hat{\bar{Q}}(A, W)$ and *targets* it using information in $\hat{g}$:
+
+1.  **Clever covariate** $H(A, W) = \frac{I(A=1)}{\hat{g}(1 \mid W)} - \frac{I(A=0)}{\hat{g}(0 \mid W)}$.
+2.  **Fluctuation**: logistic regression of $Y$ on $H(A, W)$ with offset $\text{logit}\,\hat{\bar{Q}}(A, W)$ and no intercept. The coefficient $\hat{\epsilon}$ measures how much residual confounding the initial fit left behind.
+3.  **Update**: $\hat{\bar{Q}}^*(a, W) = \text{expit}\big[\text{logit}\,\hat{\bar{Q}}(a, W) + \hat{\epsilon} H(a, W)\big]$ for $a = 0, 1$.
+4.  **Plug in**: $\hat{\Psi}_{TMLE} = \frac{1}{n}\sum_i \big[\hat{\bar{Q}}^*(1, W_i) - \hat{\bar{Q}}^*(0, W_i)\big]$.
+
+The update solves the efficient influence curve equation, which is what gives TMLE double robustness and lets us compute influence-curve-based standard errors: $\widehat{IC}_i = H(A_i, W_i)\big(Y_i - \hat{\bar{Q}}^*(A_i, W_i)\big) + \hat{\bar{Q}}^*(1, W_i) - \hat{\bar{Q}}^*(0, W_i) - \hat{\Psi}$, with $\widehat{SE} = \sqrt{\widehat{\text{Var}}(\widehat{IC}) / n}$ (Lecture 13b). Following the `tmle` package default, we bound $\hat{g}$ at $[5/(\sqrt{n}\ln n),\ 1 - 5/(\sqrt{n}\ln n)]$.
+
+```{r}
+g_bound <- 5 / sqrt(n) / log(n)
+g_bound
+
+tmle_ate <- function(Y, A, QAW, Q1W, Q0W, g1W, lo = g_bound) {
+  clip <- function(p) bound(p, 1e-4)        # keep logits finite
+  g1   <- bound(g1W, lo)
+  H_AW <- as.numeric(A == 1) / g1 - as.numeric(A == 0) / (1 - g1)
+  H_1W <- 1 / g1
+  H_0W <- -1 / (1 - g1)
+  fluct <- glm(Y ~ -1 + offset(qlogis(clip(QAW))) + H_AW, family = binomial())
+  eps   <- coef(fluct)[["H_AW"]]
+  QAW_s <- plogis(qlogis(clip(QAW)) + eps * H_AW)
+  Q1W_s <- plogis(qlogis(clip(Q1W)) + eps * H_1W)
+  Q0W_s <- plogis(qlogis(clip(Q0W)) + eps * H_0W)
+  psi <- mean(Q1W_s - Q0W_s)
+  IC  <- H_AW * (Y - QAW_s) + Q1W_s - Q0W_s - psi
+  se  <- sd(IC) / sqrt(length(Y))
+  list(psi = psi, risk1 = mean(Q1W_s), risk0 = mean(Q0W_s), eps = eps,
+       se = se, ci = psi + c(-1, 1) * qnorm(0.975) * se, IC = IC)
+}
+
+tmle_fit <- tmle_ate(Y, A, QAW_SL, Q1W_SL, Q0W_SL, g1W_SL)
+tmle_RD  <- tmle_fit$psi
+tmle_SE  <- tmle_fit$se
+tmle_CI  <- tmle_fit$ci
+c(epsilon = tmle_fit$eps, psi = tmle_RD, se = tmle_SE, lower = tmle_CI[1], upper = tmle_CI[2])
+
+# Simple substitution estimator using the same Super Learner fit (no targeting)
+gcomp_SL_RD <- mean(Q1W_SL - Q0W_SL)
+gcomp_SL_RD
+```
+
+**Check against the `tmle` package.** We pass in the same Super Learner predictions so that only the targeting step differs.
+
+```{r}
+tmle_pkg <- tmle(Y = Y, A = A, W = W, Q = cbind(Q0W_SL, Q1W_SL), g1W = g1W_SL,
+                 family = "binomial", gbound = g_bound)
+c(psi = tmle_pkg$estimates$ATE$psi, se = sqrt(tmle_pkg$estimates$ATE$var.psi),
+  lower = tmle_pkg$estimates$ATE$CI[1], upper = tmle_pkg$estimates$ATE$CI[2])
+tmle_pkg$estimates$RR[c("psi", "CI")]
+```
+
+The hand-coded TMLE and the package agree closely. Small differences arise because the package bounds $\hat{\bar{Q}}$ slightly differently.
+
+#### Sensitivity to truncation of the propensity score (optional)
+
+Bounding $\hat{g}$ at $[\ell, 1 - \ell]$ caps the weights at $1/\ell$. This trades bias for variance and changes the estimator's target slightly (Lecture 9c), so we report a range rather than one truncation level.
+
+```{r}
+trunc_levels <- c(0, 0.005, g_bound, 0.025, 0.05, 0.10)
+trunc_table <- map_dfr(trunc_levels, function(lo) {
+  t_fit <- tmle_ate(Y, A, QAW_SL, Q1W_SL, Q0W_SL, g1W_SL, lo = max(lo, 1e-6))
+  g_b <- bound(g1W_SL, lo)
+  tibble(ps_bound = lo,
+         max_weight_SL = max(ifelse(A == 1, 1 / g_b, 1 / (1 - g_b))),
+         IPW_logistic = ipw_ate(Y, A, g1W_glm, lo)[["stab"]],
+         IPW_SL       = ipw_ate(Y, A, g1W_SL,  lo)[["stab"]],
+         TMLE         = t_fit$psi, TMLE_se = t_fit$se)
+})
+trunc_table %>% mutate(across(everything(), ~ round(.x, 4)))
+```
+
+Because the largest *observed* weights are moderate (about 23 with Super Learner, 48 with logistic regression), truncation only bites at the more aggressive levels (bounds of 0.05 and 0.10). The logistic-model IPW moves the most, TMLE drifts slightly toward zero (by less than 0.01), and every estimate stays negative with similar magnitude. The qualitative conclusion is therefore not driven by a handful of extreme weights. Note the contrast with the unstabilized Horvitz-Thompson estimator in 6.8, which is much less stable than the stabilized version.
+
+### 6.11 Compare point estimates
+
+```{r}
+results <- tibble(
+  estimator = c("Unadjusted", "G-computation (logistic)", "IPW (logistic g, stabilized)",
+                "TMLE (Super Learner)",
+                "G-computation (Super Learner) [optional]",
+                "IPW (Super Learner g, stabilized) [optional]"),
+  risk_difference = c(unadjusted_RD, gcomp_RD, ipw_RD, tmle_RD, gcomp_SL_RD, ipw_SL[["stab"]])
+)
+results %>% mutate(risk_difference = round(risk_difference, 4))
+```
+
+### 6.12 Non-parametric bootstrap inference
+
+The bootstrap (Lecture 13c) approximates sampling from $P_0$ by resampling $n$ workers with replacement from the data, re-running the **entire** estimation procedure (including the Super Learner fits) on each resample, and repeating $B$ times. The function below does exactly what Sections 6.5-6.10 did, so each replicate gives all estimators at once. We report the bootstrap standard error, a normal-based 95% CI ($\hat{\Psi} \pm 1.96\,\widehat{SE}$), and a percentile CI (2.5% and 97.5% quantiles).
+
+Super Learner is refit twice per replicate, so this is slow. On macOS or Linux it runs in parallel across cores; $B = 500$ took about 43 minutes on a 10-core Mac (much longer if run sequentially on Windows). Results are saved to `analytic/boot_results.rds` and re-used on later renders. Set `rerun_boot <- TRUE` to recompute.
+
+```{r}
+estimate_all <- function(data, indices = seq_len(nrow(data))) {
+  dd <- data[indices, , drop = FALSE]
+  Yb <- dd$Y; Ab <- dd$A
+  Wb <- make_design(as.data.frame(dd[, W_vars]))
+  Xb <- data.frame(A = Ab, Wb); X1b <- Xb; X1b$A <- 1; X0b <- Xb; X0b$A <- 0
+
+  # Unadjusted
+  rd_unadj <- mean(Yb[Ab == 1]) - mean(Yb[Ab == 0])
+
+  # Parametric G-computation and IPW (logistic regressions)
+  qfit <- suppressWarnings(glm(Q_formula, data = dd, family = binomial()))
+  d1 <- dd; d1$A <- 1
+  d0 <- dd; d0$A <- 0
+  rd_gcomp <- mean(predict(qfit, newdata = d1, type = "response") -
+                   predict(qfit, newdata = d0, type = "response"))
+  gfit <- suppressWarnings(glm(g_formula, data = dd, family = binomial()))
+  rd_ipw <- ipw_ate(Yb, Ab, predict(gfit, type = "response"))[["stab"]]
+
+  # Super Learner fits, then SL G-computation, SL IPW and TMLE
+  slq <- SuperLearner(Y = Yb, X = Xb, family = binomial(), SL.library = SL_library,
+                      cvControl = list(V = 10))
+  slg <- SuperLearner(Y = Ab, X = Wb, family = binomial(), SL.library = SL_library,
+                      cvControl = list(V = 10))
+  QAW <- as.numeric(slq$SL.predict)
+  Q1W <- as.numeric(predict(slq, newdata = X1b, onlySL = TRUE)$pred)
+  Q0W <- as.numeric(predict(slq, newdata = X0b, onlySL = TRUE)$pred)
+  g1W <- as.numeric(slg$SL.predict)
+
+  c(unadjusted = rd_unadj, gcomp = rd_gcomp, ipw = rd_ipw,
+    tmle = tmle_ate(Yb, Ab, QAW, Q1W, Q0W, g1W)$psi,
+    gcomp_SL = mean(Q1W - Q0W),
+    ipw_SL = ipw_ate(Yb, Ab, g1W)[["stab"]])
+}
+
+B <- 500
+boot_file  <- "analytic/boot_results.rds"
+rerun_boot <- FALSE
+
+if (rerun_boot || !file.exists(boot_file) || readRDS(boot_file)$R != B) {
+  RNGkind("L'Ecuyer-CMRG")             # reproducible parallel streams
+  set.seed(252)
+  use_mc <- .Platform$OS.type == "unix"
+  boot_fit <- boot(data = analysis_data, statistic = estimate_all, R = B,
+                   parallel = if (use_mc) "multicore" else "no",
+                   ncpus = if (use_mc) max(1, parallel::detectCores() - 1) else 1)
+  dir.create("analytic", showWarnings = FALSE)
+  saveRDS(boot_fit, boot_file)
+  RNGkind("default")
+} else {
+  boot_fit <- readRDS(boot_file)
+}
+
+boot_reps <- as.data.frame(boot_fit$t)
+colnames(boot_reps) <- names(boot_fit$t0)
+cat("Bootstrap replicates:", nrow(boot_reps),
+    "| failed replicates:", sum(!complete.cases(boot_reps)), "\n")
+```
+
+```{r}
+# Point estimates come from the original-sample analysis above
+point_est <- c(unadjusted = unadjusted_RD, gcomp = gcomp_RD, ipw = ipw_RD,
+               tmle = tmle_RD, gcomp_SL = gcomp_SL_RD, ipw_SL = ipw_SL[["stab"]])
+
+boot_summary <- tibble(
+  estimator = names(point_est),
+  estimate  = point_est,
+  boot_se   = apply(boot_reps[, names(point_est)], 2, sd, na.rm = TRUE),
+  ci_normal_lower = estimate - 1.96 * boot_se,
+  ci_normal_upper = estimate + 1.96 * boot_se,
+  ci_pct_lower = apply(boot_reps[, names(point_est)], 2, quantile, 0.025, na.rm = TRUE),
+  ci_pct_upper = apply(boot_reps[, names(point_est)], 2, quantile, 0.975, na.rm = TRUE)
+)
+boot_summary %>% mutate(across(where(is.numeric), ~ round(.x, 4)))
+
+# Influence-curve-based inference for TMLE, for comparison
+c(tmle_IC_se = tmle_SE, IC_lower = tmle_CI[1], IC_upper = tmle_CI[2])
+```
+
+```{r}
+#| fig-height: 6
+est_labels <- c(unadjusted = "Unadjusted", gcomp = "G-comp (logistic)",
+                ipw = "IPW (logistic g)", tmle = "TMLE (SL)",
+                gcomp_SL = "G-comp (SL)", ipw_SL = "IPW (SL g)")
+
+boot_reps %>%
+  pivot_longer(everything(), names_to = "estimator", values_to = "estimate") %>%
+  mutate(estimator = factor(est_labels[estimator], levels = est_labels)) %>%
+  ggplot(aes(x = estimate)) +
+  geom_histogram(bins = 35, fill = "grey60", colour = "white") +
+  geom_vline(data = tibble(estimator = factor(est_labels[names(point_est)], levels = est_labels),
+                           estimate = point_est),
+             aes(xintercept = estimate), colour = "firebrick") +
+  geom_vline(xintercept = 0, linetype = 2) +
+  facet_wrap(~ estimator, ncol = 2) +
+  labs(x = "Bootstrap estimate of the risk difference", y = "Replicates",
+       title = "Bootstrap distributions (red = original-sample estimate, dashed = 0)") +
+  theme_minimal()
+```
+
+**Interpretation.** With $B = 500$ and no failed replicates, all six distributions are unimodal and roughly symmetric (skewness between about -0.5 and 0.1; G-computation with Super Learner has the longest left tail). Normal-based and percentile intervals agree to the second decimal. At least 98.8% of replicates fall below zero for every estimator. More generally, read the histograms for three things: (1) **shape**: roughly symmetric and bell-shaped distributions support the normal-based CIs, and normal-based and percentile CIs should then agree; (2) **spread**: IPW should be the widest, consistent with its reduced effective sample size, and TMLE should be tighter than IPW; (3) **location relative to 0**: an interval that excludes 0 indicates a statistically significant difference at the 5% level. The bootstrap is theoretically justified for TMLE (which is asymptotically linear) and for the parametric estimators. For G-computation and IPW with Super Learner, it is commonly used but lacks theoretical support (Lecture 13c), so those intervals are reported as optional. For TMLE, the bootstrap SE (`r round(boot_summary$boot_se[boot_summary$estimator == "tmle"], 4)`) can be compared with the influence-curve SE (`r round(tmle_SE, 4)`). If the IC-based SE is noticeably smaller, practical positivity violations may be making the IC-based variance too small (Lecture 12e), and the more conservative bootstrap interval should be preferred.
+
+### 6.13 Sensitivity analysis: coding of "don't know" responses
+
+The single largest analytic choice in this project is not the estimator but how D23 code 95 ("don't know") is coded. The cleaning script produces both versions, so we can compare them directly.
+
+```{r}
+dk_by_A <- d %>%
+  group_by(A) %>%
+  summarise(n = n(),
+            pct_donotknow = mean(D23_dk),
+            Y_primary = mean(Y),
+            n_certain = sum(!is.na(Y_cert)),
+            Y_certain_only = mean(Y_cert, na.rm = TRUE),
+            .groups = "drop")
+dk_by_A
+```
+
+```{r}
+sens_data <- analysis_data %>% filter(!is.na(Y_cert)) %>% mutate(Y = Y_cert)
+
+sens_rd_unadj <- mean(sens_data$Y[sens_data$A == 1]) - mean(sens_data$Y[sens_data$A == 0])
+sfit <- glm(Q_formula, data = sens_data, family = binomial())
+s1 <- sens_data; s1$A <- 1
+s0 <- sens_data; s0$A <- 0
+sens_rd_gcomp <- mean(predict(sfit, newdata = s1, type = "response")) -
+                 mean(predict(sfit, newdata = s0, type = "response"))
+
+data.frame(outcome = c("Y (don't know = 0)", "Y_cert (don't know dropped)"),
+           n = c(nrow(analysis_data), nrow(sens_data)),
+           unadjusted_RD = c(unadjusted_RD, sens_rd_unadj),
+           gcomp_RD = c(gcomp_RD, sens_rd_gcomp))
+```
+
+Restricting to certain answers leaves `r nrow(sens_data)` workers and shrinks the unadjusted gap from about `r round(100 * unadjusted_RD, 1)` to about `r round(100 * sens_rd_unadj, 1)` percentage points. Most of the primary-specification gap is the differential don't-know rate, not a difference in reported coverage among workers who gave a definite answer. Restricting to workers who answered definitely conditions on a post-exposure behavior, so this is a sensitivity analysis rather than a cleaner causal estimate. Section 6.14 handles the same issue more formally.
+
+### 6.14 Extension to missing outcomes (description and bonus implementation)
+
+**In this sample, no outcomes are missing.** D23 is answered by every worker. But if we view "don't know" as a *missing* answer to the yes/no question (the worker's belief is unmeasured), we can use the missing-data roadmap (Lecture 14) to handle it rather than simply dropping those workers.
+
+**Description of the approach.** Let $\Delta = 1$ if the outcome is measured (a definite yes/no) and $\Delta = 0$ otherwise. The observed data become $O = (W, A, \Delta, \Delta Y)$. We now intervene on *both* status and measurement: the target is $E^*(Y_{a, \Delta = 1})$, the expected outcome if status were set to $a$ **and** everyone's outcome were measured. This is identified under:
+
+- **Randomization for** $A$ as in Step 4, plus **missing at random (MAR)**: $Y \perp \Delta \mid A, W$. Within strata of status and baseline covariates, workers with a definite answer are representative of those who answered "don't know".
+- **Positivity for both:** $P_0(A = a \mid W) > 0$ and $P_0(\Delta = 1 \mid A = a, W) > 0$.
+
+The statistical estimand becomes $\Psi(P_0) = E_0\big[E_0(Y \mid A = 1, \Delta = 1, W) - E_0(Y \mid A = 0, \Delta = 1, W)\big]$. Estimators extend directly:
+
+- **G-computation:** fit the outcome regression only among $\Delta = 1$, then predict for everyone under $A = 1$ and $A = 0$.
+- **IPW/IPCW:** weight by $\frac{I(A = a)\,\Delta}{g(a \mid W)\, P(\Delta = 1 \mid A, W)}$.
+- **TMLE:** the clever covariate becomes $H(A, W) = \frac{\Delta}{\hat{P}(\Delta = 1 \mid A, W)} \left[\frac{I(A = 1)}{\hat{g}(1 \mid W)} - \frac{I(A = 0)}{\hat{g}(0 \mid W)}\right]$. The `tmle` package implements this through its `Delta` argument.
+
+**Bonus implementation.** We treat "don't know" as $\Delta = 0$ and estimate the missingness mechanism with Super Learner.
+
+```{r}
+Delta <- as.numeric(!is.na(analysis_data$Y_cert))
+Y_obs <- ifelse(Delta == 1, analysis_data$Y_cert, 0)    # value unused when Delta = 0
+cat("Measured (definite answer):", sum(Delta), "| Missing (don't know):", sum(Delta == 0), "\n")
+
+# Missingness mechanism P(Delta = 1 | A, W)
+set.seed(252)
+SL_Delta <- SuperLearner(Y = Delta, X = X, family = binomial(),
+                         SL.library = SL_library, cvControl = list(V = 10))
+pDelta <- as.numeric(SL_Delta$SL.predict)
+summary(pDelta)
+
+# G-computation: outcome regression among the measured only
+set.seed(252)
+SL_Q_obs <- SuperLearner(Y = Y_obs[Delta == 1], X = X[Delta == 1, ], family = binomial(),
+                         SL.library = SL_library, cvControl = list(V = 10))
+Q1W_obs <- as.numeric(predict(SL_Q_obs, newdata = X1, onlySL = TRUE)$pred)
+Q0W_obs <- as.numeric(predict(SL_Q_obs, newdata = X0, onlySL = TRUE)$pred)
+gcomp_mar <- mean(Q1W_obs - Q0W_obs)
+
+# IPCW (stabilized)
+g1b  <- bound(g1W_SL, g_bound)
+w1   <- Delta * (A == 1) / (g1b * pDelta)
+w0   <- Delta * (A == 0) / ((1 - g1b) * pDelta)
+ipcw_mar <- sum(w1 * Y_obs) / sum(w1) - sum(w0 * Y_obs) / sum(w0)
+
+# TMLE with missing outcomes (tmle package, Delta argument)
+set.seed(252)
+tmle_mar <- tmle(Y = Y_obs, A = A, W = W, Delta = Delta, family = "binomial",
+                 Q.SL.library = SL_library, g.SL.library = SL_library,
+                 g.Delta.SL.library = SL_library)
+
+missing_results <- tibble(
+  approach = c("Primary: don't know = 0 (TMLE)",
+               "Complete case: drop don't know (G-comp, logistic)",
+               "MAR: G-computation (SL)", "MAR: IPCW (SL)", "MAR: TMLE (SL)"),
+  risk_difference = c(tmle_RD, sens_rd_gcomp, gcomp_mar, ipcw_mar,
+                      tmle_mar$estimates$ATE$psi),
+  ci_lower = c(tmle_CI[1], NA, NA, NA, tmle_mar$estimates$ATE$CI[1]),
+  ci_upper = c(tmle_CI[2], NA, NA, NA, tmle_mar$estimates$ATE$CI[2]))
+missing_results %>% mutate(across(where(is.numeric), ~ round(.x, 4)))
+```
+
+Under MAR, the estimated effect is close to the complete-case estimate and much smaller than the primary estimate. This is expected, because "don't know" is strongly related to status: unauthorized workers are about twice as likely to say "don't know". The two analyses answer *different questions*. The primary analysis asks whether status changes whether workers *know* they are covered; the MAR analysis asks what workers would say *if forced to give a definite answer*, assuming that the definite answers of similar workers stand in for theirs. We consider the primary question the more policy-relevant one, because a worker who does not know they are covered behaves like one who is not covered when deciding whether to stop working after an injury.
+
+### 6.15 Other missing data and limitations
+
+**Missing covariates.** 15 workers (0.5%) are dropped for missing covariates. At that scale complete-case analysis is defensible, but it assumes they are missing at random given the observed data. Median imputation or missingness indicators (course FAQ) are simple alternatives.
+
+**Excluded workers with missing legal status.** The 28 workers dropped for missing `currstat` may be disproportionately unauthorized (refusing to disclose status). If so, some truly unauthorized workers were excluded, which likely attenuates the estimated effect.
+
+**Survey design.** None of the estimators apply the NAWS weight `PWTYCRD` or account for clustering and stratification, so these are unweighted i.i.d. analyses under the course convention rather than design-based population estimates, and standard errors are likely too small.
+
+**Unmeasured confounding, version of treatment, outcome measurement.** See Step 4. D23 measures *perceived* coverage, not verified eligibility or receipt.
+
+## 7. Interpretation
+
+```{r}
+#| include: false
+bs <- function(est) boot_summary %>% filter(estimator == est)
+fmt_ci <- function(est) sprintf("%.3f (95%% CI %.3f, %.3f)", bs(est)$estimate,
+                                bs(est)$ci_normal_lower, bs(est)$ci_normal_upper)
+```
+
+**Statistical interpretation.** The TMLE estimate of $\Psi(P_0)$ is `r fmt_ci("tmle")` (bootstrap). After adjusting for gender, age, origin, Indigenous identity, education, survey year, entry year, and region, the probability of believing one is covered by workers' compensation is about `r round(-100 * tmle_RD, 1)` percentage points lower among unauthorized than among authorized foreign-born crop workers, standardized to the covariate distribution of the sample. Parametric G-computation gives `r fmt_ci("gcomp")`, IPW gives `r fmt_ci("ipw")`, and the unadjusted estimate is `r fmt_ci("unadjusted")`.
+
+**Differences between estimators.** All estimators agree on direction. Adjustment shrinks the unadjusted gap substantially, reflecting measured confounding: unauthorized workers are younger, arrived more recently, and are more often Indigenous. Parametric G-computation is the smallest adjusted estimate. The Super Learner results suggest that the main-terms logistic outcome model is misspecified (the flexible learners fit better), so we place more weight on TMLE, which is double robust and uses Super Learner. IPW (especially with a Super Learner propensity score) and TMLE are similar. The unstabilized Horvitz-Thompson IPW is unstable, as expected under near-positivity violations among early- and recent-arrival workers, while the stabilized IPW and TMLE estimates change little under truncation.
+
+**Causal interpretation and plausibility.** *If* the identification assumptions held (no unmeasured confounding of status and perceived coverage given $W$, positivity, and a well-defined status contrast), the TMLE estimate would mean that perceived coverage would be about `r round(-100 * tmle_RD, 1)` percentage points lower if all foreign-born crop workers were unauthorized than if all were authorized. We consider this causal interpretation only moderately plausible. The DAG itself encodes unmeasured common causes ($U_A \leftrightarrow U_Y$, $U_A \leftrightarrow U_Z$) that are not blocked, region is a coarse proxy for state law, and legal status is not a single well-defined intervention.
+
+**Key limitations.** Perceived coverage rather than eligibility or receipt; most of the gap is "don't know" rather than "no" (Sections 6.13-6.14); cross-sectional data; survey design ignored; practical positivity violations; foreign-born workers only.
+
+**Implications.** Even under conservative readings, unauthorized workers are much more likely to be *uncertain* whether they are covered. This points to an information gap that outreach, employer notification requirements, or worker-center education could address, regardless of legal eligibility rules. Future studies should separately measure awareness, legal eligibility, claims filed, and payments received; collect state and employer information; and account for the NAWS survey design.
